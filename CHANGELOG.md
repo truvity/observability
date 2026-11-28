@@ -4,6 +4,12 @@ Prose bullets, written for the consumer: what changes in the render, what
 must be done first, and whether a default moved. Newest first, one
 `## vX.Y.Z` heading per tag.
 
+## Unreleased
+
+- **Behaviour change** (**only where `groups.ack.enabled` is on**): `platform-alerts` `ACKControllerDown` pages per controller, not per pod: `max by (<cluster>, namespace, job) (up) == 0`, so it fires only when no replica of a controller answers (`job` is `<namespace>/<PodMonitor>`, one per controller). Why: with `deployment.replicas: 2` and `leaderElection.enabled: true`, one replica stalling on a memory-starved node paged critical while the other one held the lease and kept reconciling, and the text sent the on-call to look for AWS resources that were not stuck. A single-replica controller (the ACK chart default) pages exactly as before. Its summary now names the `job`, not the pod, and the alert carries no `pod` label any more: a silence or route that matched on `pod` needs `job` instead.
+  - New `ACKControllerReplicaDown` (`warningSeverity`, default `warning`, held for `downFor`): one pod of a controller does not answer while another one does. It never fires together with `ACKControllerDown`. Restarts are left to `groups.restarts` and the vendored pack's `KubePodCrashLooping`.
+  - No new keys. The goldens with `groups.ack` on move by the two rules (`platform-alerts/ack`, `ack-expected-namespaces`, `platform-components-shared-store`, `presets-explicit`, `presets-preset`).
+
 ## v0.114.2
 
 - Dependency updates.

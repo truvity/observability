@@ -123,7 +123,12 @@ func TestESOAlertsRenderTheirExpressions(t *testing.T) {
 func TestACKAlertsRenderTheirExpressions(t *testing.T) {
 	const c = "k8s_cluster_name"
 	want := map[string]alertRow{
-		"ACKControllerDown":   {`max by (` + c + `, namespace, pod) (up{namespace=~"ack-.*"}) == 0`, "5m", "critical"},
+		// Per controller (`job`), not per pod: a standby replica that holds
+		// the lease keeps reconciling, so one pod down is only a warning.
+		"ACKControllerDown": {`max by (` + c + `, namespace, job) (up{namespace=~"ack-.*"}) == 0`, "5m", "critical"},
+		"ACKControllerReplicaDown": {`(max by (` + c + `, namespace, job, pod) (up{namespace=~"ack-.*"}) == 0)` +
+			` unless on (` + c + `, namespace, job)` +
+			` (max by (` + c + `, namespace, job) (up{namespace=~"ack-.*"}) == 0)`, "5m", "warning"},
 		"ACKControllerAbsent": {absentGuard(`up{namespace=~"ack-.*"}`, "", "namespace"), "10m", "critical"},
 		"ACKReconcileErrors": {`sum by (` + c + `, namespace, controller) (` +
 			` increase(controller_runtime_reconcile_errors_total{namespace=~"ack-.*"}[15m]) ) > 0`, "15m", "warning"},
@@ -182,6 +187,7 @@ func TestPlatformComponentAlertsKeepTheSeriesClusterLabel(t *testing.T) {
 		{"platform-alerts.eso", "ESOExternalSecretNotReady"},
 		{"platform-alerts.eso", "ESOWebhookDown"},
 		{"platform-alerts.ack", "ACKControllerDown"},
+		{"platform-alerts.ack", "ACKControllerReplicaDown"},
 		{"platform-alerts.ack", "ACKReconcileErrors"},
 		{"platform-alerts.kargo", "KargoControllerReconcileErrors"},
 		{"platform-alerts.argocd", "ArgoCDMetricsAbsent"},

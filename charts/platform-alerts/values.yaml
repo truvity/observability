@@ -779,11 +779,14 @@ groups:
     # controller among several is seen. Empty (the default) renders one
     # `absent` over `namespace`, which only sees all of them gone.
     expectedNamespaces: []
-    # -- Severity of a controller that is down or missing: AWS resources it
-    # owns stop converging, silently.
+    # -- Severity of a controller none of whose replicas answers, or that is
+    # missing: AWS resources it owns stop converging, silently.
     severity: critical
-    # -- Severity of the error and panic alerts.
+    # -- Severity of one replica down while another answers, and of the error
+    # and panic alerts.
     warningSeverity: warning
+    # -- How long a controller (ACKControllerDown) or one of its replicas
+    # (ACKControllerReplicaDown) has not answered before the alert fires.
     downFor: 5m
     absentFor: 10m
     reconcileErrors:

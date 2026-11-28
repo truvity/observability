@@ -1574,25 +1574,54 @@ spec:
     - name: platform-alerts.ack
       interval: {{ .Values.interval }}
       rules:
-        # An AWS Controllers for Kubernetes controller that does not answer.
+        # An AWS Controllers for Kubernetes controller none of whose replicas
+        # answers.
         #
         # ACK controllers are what makes AWS resources converge on their
         # Kubernetes objects, and a down controller is silent otherwise: the
-        # objects stay as they were.
+        # objects stay as they were. The rule is per controller (`job` is
+        # `<namespace>/<PodMonitor>`), not per pod: with `replicas: 2` and
+        # leader election the other replica holds or takes the lease and keeps
+        # reconciling, so one pod down is ACKControllerReplicaDown below.
         - alert: ACKControllerDown
           expr: >-
-            max by ({{ $b }}namespace, pod) (up{namespace=~"{{ $gns }}"}) == 0
+            max by ({{ $b }}namespace, job) (up{namespace=~"{{ $gns }}"}) == 0
           for: {{ $g.downFor }}
           labels:
             {{- include "platform-alerts.labels" (dict "root" $ "severity" $g.severity "omit" $omit) | nindent 12 }}
           annotations:
-            summary: "The ACK controller {{`{{ $labels.pod }}`}} in {{`{{ $labels.namespace }}`}} has not answered its scrape for {{ $g.downFor }}"
+            summary: "No replica of the ACK controller {{`{{ $labels.job }}`}} has answered its scrape for {{ $g.downFor }}"
             description: >-
-              The controller does not answer its metrics scrape: it is down,
-              crash-looping or not ready. AWS resources it owns are not being
-              created, updated or deleted. Check the pod in
-              {{`{{ $labels.namespace }}`}}, its events and its log.
+              No pod of the controller {{`{{ $labels.job }}`}} answers its metrics
+              scrape: they are down, crash-looping or not ready. AWS resources
+              it owns are not being created, updated or deleted. Check the pods
+              in {{`{{ $labels.namespace }}`}}, their events and their logs.
             {{- with (include "platform-alerts.runbook" (dict "root" $ "alert" "ACKControllerDown")) }}{{ . | nindent 12 }}{{- end }}
+        # One replica of a controller that does not answer while another one
+        # does.
+        #
+        # With leader election the answering replica holds or takes the lease
+        # and reconciling goes on, so this is a warning: the controller has
+        # lost its spare. When no replica answers, ACKControllerDown fires
+        # instead, not both. A pod that keeps restarting is the restarts
+        # group's (or the vendored pack's KubePodCrashLooping).
+        - alert: ACKControllerReplicaDown
+          expr: >-
+            (max by ({{ $b }}namespace, job, pod) (up{namespace=~"{{ $gns }}"}) == 0)
+            unless on ({{ $c }}namespace, job)
+            (max by ({{ $b }}namespace, job) (up{namespace=~"{{ $gns }}"}) == 0)
+          for: {{ $g.downFor }}
+          labels:
+            {{- include "platform-alerts.labels" (dict "root" $ "severity" $g.warningSeverity "omit" $omit) | nindent 12 }}
+          annotations:
+            summary: "The ACK controller pod {{`{{ $labels.pod }}`}} in {{`{{ $labels.namespace }}`}} has not answered its scrape for {{ $g.downFor }}"
+            description: >-
+              The pod {{`{{ $labels.pod }}`}} does not answer its metrics scrape,
+              while another replica of {{`{{ $labels.job }}`}} does. With leader
+              election that replica holds the lease and AWS resources still
+              converge, but the controller has no spare. Check the pod, its
+              events and its node.
+            {{- with (include "platform-alerts.runbook" (dict "root" $ "alert" "ACKControllerReplicaDown")) }}{{ . | nindent 12 }}{{- end }}
         # A controller that is not reporting at all.
         {{- if $g.expectedNamespaces }}
         #
