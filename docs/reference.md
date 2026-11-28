@@ -648,16 +648,17 @@ has no result label, so AWS throttling cannot be alerted on.
 | `enabled` | bool | `false` | Renders the group. |
 | `namespace` | string (regex) | `ack-.*` | The controllers' namespaces. |
 | `expectedNamespaces[]` | list of namespaces | `[]` | Namespaces that MUST report: one clause each. A cluster that reported any of them within `absentLookback` must report all of them, so a controller missing on one cluster is seen as an alert for that cluster and namespace, including one that never ran there. Empty renders one guard over `namespace`, per cluster and namespace, which sees a controller that vanished within the lookback but not one that never came up. |
-| `severity` | enum | `critical` | A controller that is down or missing: AWS resources it owns stop converging, silently. |
-| `warningSeverity` | enum | `warning` | The error and panic alerts. |
-| `downFor` / `absentFor` | duration | `5m` / `10m` | |
+| `severity` | enum | `critical` | A controller none of whose replicas answers (`ACKControllerDown`, per `namespace, job`), or one that is missing: AWS resources it owns stop converging, silently. |
+| `warningSeverity` | enum | `warning` | One replica that does not answer while another one of the same controller does (`ACKControllerReplicaDown`, per pod: with leader election the other replica holds the lease and reconciles, but there is no spare), and the error and panic alerts. |
+| `downFor` / `absentFor` | duration | `5m` / `10m` | `downFor` holds both the controller and the replica rule. |
 | `reconcileErrors.window` / `.for` | duration | `15m` / `15m` | `for` equal to `window`: errors must keep arriving. |
 | `terminalErrors.window` / `.for` | duration | `1h` / `1m` | A terminal error is counted once, when found, so the alert lasts `window` after it and then clears with the resource still broken: the `ACK.Terminal` condition on the object is what stays. |
 | `panics.window` / `.for` | duration | `15m` / `1m` | |
 | `keepClusterLabel` | bool | `false` | As `groups.pendingPods.keepClusterLabel`; not applied to the `absent` alert, which always keeps its own cluster label (see `absentLookback`). |
 
-Alerts: `ACKControllerDown`, `ACKControllerAbsent`, `ACKReconcileErrors`,
-`ACKTerminalReconcileErrors`, `ACKReconcilePanics`.
+Alerts: `ACKControllerDown`, `ACKControllerReplicaDown`,
+`ACKControllerAbsent`, `ACKReconcileErrors`, `ACKTerminalReconcileErrors`,
+`ACKReconcilePanics`.
 
 ### `groups.upstream` — the vendored upstream rule pack (0.70.0)
 
