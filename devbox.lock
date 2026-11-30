@@ -439,44 +439,6 @@
         }
       }
     },
-    "nodejs@26": {
-      "last_modified": "2026-11-28T20:25:06Z",
-      "resolved": "github:NixOS/nixpkgs/9de57ddbd4f8f6001f08020a2db0187e2e499888#nodejs_26",
-      "source": "devbox-search",
-      "version": "26.13.1",
-      "systems": {
-        "aarch64-darwin": {
-          "outputs": [
-            {
-              "name": "out",
-              "path": "/nix/store/ss6jkzyk8k5c4w4nds02ar0858c8apyw-nodejs-26.13.1",
-              "default": true
-            }
-          ],
-          "store_path": "/nix/store/ss6jkzyk8k5c4w4nds02ar0858c8apyw-nodejs-26.13.1"
-        },
-        "aarch64-linux": {
-          "outputs": [
-            {
-              "name": "out",
-              "path": "/nix/store/cx4xlma83nn7vvniig3f6wx1v78wxss9-nodejs-26.13.1",
-              "default": true
-            }
-          ],
-          "store_path": "/nix/store/cx4xlma83nn7vvniig3f6wx1v78wxss9-nodejs-26.13.1"
-        },
-        "x86_64-linux": {
-          "outputs": [
-            {
-              "name": "out",
-              "path": "/nix/store/j5wwpv95xcv7w2j8hff804nrqs33gx5r-nodejs-26.13.1",
-              "default": true
-            }
-          ],
-          "store_path": "/nix/store/j5wwpv95xcv7w2j8hff804nrqs33gx5r-nodejs-26.13.1"
-        }
-      }
-    },
     "victoriametrics@1.152.0": {
       "last_modified": "2026-09-28T13:04:38Z",
       "resolved": "github:NixOS/nixpkgs/f45c6f04c2f013f004bf94e284e95d72898d9393#victoriametrics",
@@ -512,54 +474,6 @@
             }
           ],
           "store_path": "/nix/store/6ffv2093n1riqaj4a025ry7iqq8z6s2v-VictoriaMetrics-1.152.0"
-        }
-      }
-    },
-    "yarn-berry@4.14.1": {
-      "last_modified": "2026-09-28T13:04:38Z",
-      "resolved": "github:NixOS/nixpkgs/f45c6f04c2f013f004bf94e284e95d72898d9393#yarn-berry",
-      "source": "devbox-search",
-      "version": "4.14.1",
-      "systems": {
-        "aarch64-darwin": {
-          "outputs": [
-            {
-              "name": "out",
-              "path": "/nix/store/r5096n45srshnfrw4hfnxgj8kysw1k7k-yarn-berry-4.14.1",
-              "default": true
-            }
-          ],
-          "store_path": "/nix/store/r5096n45srshnfrw4hfnxgj8kysw1k7k-yarn-berry-4.14.1"
-        },
-        "aarch64-linux": {
-          "outputs": [
-            {
-              "name": "out",
-              "path": "/nix/store/hpd7yzqqhjr7bcgmpvf2xjhzrm8bi80z-yarn-berry-4.14.1",
-              "default": true
-            }
-          ],
-          "store_path": "/nix/store/hpd7yzqqhjr7bcgmpvf2xjhzrm8bi80z-yarn-berry-4.14.1"
-        },
-        "x86_64-darwin": {
-          "outputs": [
-            {
-              "name": "out",
-              "path": "/nix/store/w9000r08px9ys3iw8a1fjbhn71j3nr2k-yarn-berry-4.14.1",
-              "default": true
-            }
-          ],
-          "store_path": "/nix/store/w9000r08px9ys3iw8a1fjbhn71j3nr2k-yarn-berry-4.14.1"
-        },
-        "x86_64-linux": {
-          "outputs": [
-            {
-              "name": "out",
-              "path": "/nix/store/q4hcidvwgk7v0svla1nr2rhv2ir48nd9-yarn-berry-4.14.1",
-              "default": true
-            }
-          ],
-          "store_path": "/nix/store/q4hcidvwgk7v0svla1nr2rhv2ir48nd9-yarn-berry-4.14.1"
         }
       }
     }

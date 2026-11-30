@@ -29,6 +29,9 @@ must be done first, and whether a default moved. Newest first, one
   - A warning the old rule muted during an unrelated critical in the same namespace is now notified: expect more warnings during such an incident. That is the fix.
   - New refusal: `namespaceWide.equal: []` (schema), with a fixture for each chart. New goldens `notifications-inhibit-namespace-wide` for both charts. Every golden that renders an Alertmanager moves by the inhibit rule.
 - **`platform-alerts`: its critical/warning pairs carry `alert_family` and `alert_resource`**, so the same-incident rule pairs them: `NodeMemoryPressureHigh`/`NodeMemoryPressureCritical` (`alert_resource` = `node`), `EnvoyRoute5xxRatioHigh`/`Critical` and `EnvoyRouteP99LatencyHigh`/`Critical` (`envoy_cluster_name`), `CertificateExpiringSoon`/`CertificateExpiryCritical` (`exported_namespace/name`, empty when either is missing). `alert_resource` is a vmalert label template. Two new labels on these alerts change their identity in Alertmanager: each firing alert of these rules resolves and re-fires once on upgrade. The vendored upstream pack is untouched (upstream's labels only); give one of its pairs identity labels with `groups.upstream.<group>.override.<rule>.labels`. A rule of your own opts in by setting both labels on each severity of the pair (docs/notifications.md, "Inhibition").
+- **Removed: the portal (apps/portal, its nginx image and the observability-portal chart).** Its last consumer no longer deploys it, so no release from this one on builds the portal image or publishes the `observability-portal` chart, and every earlier release of both stays published.
+- **Behaviour change** none for any other chart: the guard sees the removed goldens `observability-portal/minimal` and `observability-portal/everything`, the only renders of the removed chart, which are deleted with it. No other golden moves.
+- `devbox.json` drops `nodejs` and `yarn-berry`, which only the portal's build used.
 
 ## v0.115.0
 
@@ -480,7 +483,7 @@ adds its entries and sections through `portal.extraEntries`, `orientation`,
 `commandLine` and `guides` in the chart's values, which render a ConfigMap the
 page loads at runtime as `/config/portal.json`; the document has a JSON Schema
 (`apps/portal/schema/portal.schema.json`) the page, the chart and the tests all
-use. See [docs/portal.md](docs/portal.md). No existing render changes. The
+use. See `docs/portal.md` in this release (removed in v0.116.0). No existing render changes. The
 toolchain adds `nodejs` 26 and `yarn-berry` 4.14.1 to `devbox.json`.
 
 ## v0.56.1
