@@ -112,13 +112,15 @@ spec:
               throttling or a bad spec: the controller's log names the
               resource.
             runbook_url: "https://runbooks.example.com/ACKReconcileErrors"
-        # Terminal reconcile errors: a resource that needs a human.
+        # Terminal reconcile errors: an EVENT, not a state.
         #
         # A terminal error is one the controller will not retry (an invalid
         # spec, a name that is taken). The counter only moves when the error
-        # is first found, so the alert lasts `window` and then clears with the
-        # resource still broken: the Terminal condition on the object is what
-        # stays.
+        # is first found, so the alert lasts `window` and then resolves with
+        # the resource possibly still broken: "resolved" here means only "no
+        # new terminal error within the window". The `ACK.Terminal` condition
+        # on the object is what stays; `terminalCondition` below alerts on
+        # that, per object.
         - alert: ACKTerminalReconcileErrors
           expr: >-
             sum by (k8s_cluster_name, namespace, controller) (
@@ -128,13 +130,17 @@ spec:
           labels:
             severity: warning
           annotations:
-            summary: "ACK controller {{ $labels.namespace }} hit a terminal error on {{ $labels.controller }}"
+            summary: "ACK controller {{ $labels.namespace }} hit a new terminal error on {{ $labels.controller }}"
             description: >-
-              A resource of kind {{ $labels.controller }} reached a terminal
-              error in {{ $labels.namespace }} within the last
-              1h. The controller will not retry it:
-              `kubectl get` the resources of that kind and read the
-              `ACK.Terminal` condition's message.
+              The terminal-error counter of {{ $labels.controller }} in
+              {{ $labels.namespace }} rose within the last
+              1h: a resource of that kind reached
+              an error the controller will not retry. This alert resolves
+              once no NEW terminal error has been counted for
+              1h, which is not evidence that the
+              resource recovered. `kubectl get` the resources of that kind and
+              read their `ACK.Terminal` condition; that condition, not this
+              alert, says whether one is still broken.
             runbook_url: "https://runbooks.example.com/ACKTerminalReconcileErrors"
         # A controller that panicked in a reconcile.
         #

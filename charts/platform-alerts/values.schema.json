@@ -435,6 +435,20 @@
                 "for": { "$ref": "#/definitions/duration" }
               }
             },
+            "stalled": {
+              "type": "object",
+              "additionalProperties": false,
+              "description": "Off by default. NATSConsumerStalled: outstanding work above minPending for the whole window with no ack-floor progress.",
+              "properties": {
+                "enabled": { "type": "boolean" },
+                "window": { "$ref": "#/definitions/duration" },
+                "minPending": { "type": "integer", "minimum": 0 },
+                "for": { "$ref": "#/definitions/duration" },
+                "excludeConsumers": { "type": "string", "description": "A regular expression over consumer_name; empty excludes none." },
+                "excludeStreams": { "type": "string", "description": "A regular expression over stream_name; empty excludes none." },
+                "severity": { "$ref": "#/definitions/severity" }
+              }
+            },
             "slowConsumers": {
               "type": "object",
               "additionalProperties": false,
@@ -797,6 +811,18 @@
             "absentFor": { "$ref": "#/definitions/duration" },
             "reconcileErrors": { "$ref": "#/definitions/windowedRule" },
             "terminalErrors": { "$ref": "#/definitions/windowedRule" },
+            "terminalCondition": {
+              "type": "object",
+              "additionalProperties": false,
+              "description": "Off by default. ACKResourceTerminal per object with ACK.Terminal=True, from observability-emitters' kubeStateMetrics.customResources.ack.",
+              "properties": {
+                "enabled": { "type": "boolean" },
+                "namespace": { "type": "string" },
+                "for": { "$ref": "#/definitions/duration" },
+                "severity": { "$ref": "#/definitions/severity" },
+                "absentFor": { "$ref": "#/definitions/duration" }
+              }
+            },
             "panics": { "$ref": "#/definitions/windowedRule" },
             "keepClusterLabel": { "type": "boolean" }
           }

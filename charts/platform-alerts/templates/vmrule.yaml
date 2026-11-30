@@ -1213,6 +1213,67 @@ spec:
               producers or has stopped. Check the consuming service and
               `nats consumer info`.
             {{- with (include "platform-alerts.runbook" (dict "root" $ "alert" "NATSConsumerBacklogGrowing")) }}{{ . | nindent 12 }}{{- end }}
+        {{- if ($g.stalled).enabled }}
+        {{- $st := $g.stalled }}
+        {{- $sel := printf `job="%s"` $job }}
+        {{- if $st.excludeConsumers }}{{ $sel = printf `%s, consumer_name!~"%s"` $sel $st.excludeConsumers }}{{ end }}
+        {{- if $st.excludeStreams }}{{ $sel = printf `%s, stream_name!~"%s"` $sel $st.excludeStreams }}{{ end }}
+        {{- $id := "account, stream_name, consumer_name" }}
+        # A consumer with material work outstanding that makes no progress,
+        # whether or not the backlog grows.
+        #
+        # NATSConsumerBacklogGrowing needs the backlog to grow; a consumer
+        # that stopped while the producers stopped too keeps a constant
+        # backlog and never fires it. Here the outstanding work is the
+        # undelivered messages (`nats_consumer_num_pending`) plus the
+        # delivered but unacknowledged ones (`nats_consumer_num_ack_pending`),
+        # and it must stay above `minPending` for the whole window. Progress
+        # is the ack floor (`nats_consumer_ack_floor_consumer_seq`): every
+        # message acknowledged in order moves it, and for an AckNone consumer
+        # it moves with every delivery. Messages delivered and redelivered
+        # without an ack do not move it, so a consumer stuck in a redelivery
+        # loop is stalled too. Requiring the ack-floor series (`and on`, not
+        # `unless`) means a missing progress metric never reads as a stall.
+        #
+        # Every broker holding a replica of the consumer exports the same
+        # series (labels `pod`, `is_consumer_leader`); `max by` the consumer
+        # identity (cluster label, account, stream, consumer) collapses them
+        # into one alert. The alert resolves only when the ack floor moves or
+        # the outstanding work drops below `minPending`; producers going
+        # quiet changes neither. Paused or batch consumers are excluded by
+        # name (`excludeConsumers`, `excludeStreams`).
+        - alert: NATSConsumerStalled
+          expr: >-
+            (
+              max by ({{ $b }}{{ $id }}) (
+                min_over_time(nats_consumer_num_pending{ {{- $sel -}} }[{{ $st.window }}])
+                +
+                min_over_time(nats_consumer_num_ack_pending{ {{- $sel -}} }[{{ $st.window }}])
+              ) > {{ $st.minPending }}
+            )
+            and on ({{ $c }}{{ $id }})
+            (
+              max by ({{ $b }}{{ $id }}) (
+                delta(nats_consumer_ack_floor_consumer_seq{ {{- $sel -}} }[{{ $st.window }}])
+              ) <= 0
+            )
+          for: {{ $st.for }}
+          labels:
+            {{- include "platform-alerts.labels" (dict "root" $ "severity" $st.severity "omit" $omit) | nindent 12 }}
+          annotations:
+            summary: "NATS consumer {{`{{ $labels.stream_name }}`}}/{{`{{ $labels.consumer_name }}`}} has made no progress for {{ $st.window }}"
+            description: >-
+              Consumer {{`{{ $labels.consumer_name }}`}} on stream
+              {{`{{ $labels.stream_name }}`}} (account {{`{{ $labels.account }}`}}) has
+              had more than {{ $st.minPending }} messages pending or awaiting an ack
+              throughout the last {{ $st.window }}, and its ack floor has not
+              moved in that window: nothing was processed to completion. The
+              consuming service is down, not subscribed, or failing every
+              message. Check it and `nats consumer info`; a consumer paused or
+              drained in batches on purpose belongs in
+              `groups.nats.stalled.excludeConsumers`.
+            {{- with (include "platform-alerts.runbook" (dict "root" $ "alert" "NATSConsumerStalled")) }}{{ . | nindent 12 }}{{- end }}
+        {{- end }}
         # Slow consumers: the broker dropped or throttled a client that
         # could not keep up. `nats_varz_slow_consumers` is a cumulative
         # count since the broker started, so only its increase means
@@ -1448,45 +1509,86 @@ spec:
     - name: platform-alerts.eso
       interval: {{ .Values.interval }}
       rules:
-        # The admission webhook is down.
+        # No replica of a webhook Service answers its metrics scrape.
         #
         # Both validating webhooks of External Secrets Operator
         # (ExternalSecret and SecretStore validation) fail closed
-        # (`failurePolicy: Fail`): while the webhook pod does not answer,
-        # the API server refuses every create and update of an ExternalSecret,
-        # SecretStore and ClusterSecretStore, which blocks every deploy that
-        # carries one. Highest severity in the group.
+        # (`failurePolicy: Fail`). The rule is per webhook Service (`job` is
+        # the Service its ServiceMonitor scrapes through, so it survives pod
+        # replacement and keeps two installations apart), not per pod: while
+        # one replica still answers it is a ready endpoint and admission goes
+        # on, so one pod down is ESOWebhookReplicaDown below. What is measured
+        # is the scrape of the webhook pods' metrics port, not an admission
+        # request: the text says so, and names the check that proves the
+        # rest.
         - alert: ESOWebhookDown
           expr: >-
-            max by ({{ $b }}pod) (up{namespace="{{ $gns }}", job=~"{{ $g.webhookJob }}"}) == 0
+            max by ({{ $b }}namespace, job) (up{namespace="{{ $gns }}", job=~"{{ $g.webhookJob }}"}) == 0
           for: {{ $g.webhookDownFor }}
           labels:
             {{- include "platform-alerts.labels" (dict "root" $ "severity" $g.severity "omit" $omit) | nindent 12 }}
           annotations:
-            summary: "The External Secrets webhook {{`{{ $labels.pod }}`}} has not answered its scrape for {{ $g.webhookDownFor }}"
+            summary: "No replica of the External Secrets webhook {{`{{ $labels.job }}`}} has answered its scrape for {{ $g.webhookDownFor }}"
             description: >-
-              The webhook pod {{`{{ $labels.pod }}`}} does not answer. The
-              webhooks fail closed, so writes of ExternalSecrets, SecretStores
-              and ClusterSecretStores are being refused cluster-wide. Check the
-              pod in namespace {{ $gns }}, its events and its log; as a last
+              Every scrape target of the webhook Service {{`{{ $labels.job }}`}}
+              in {{ $gns }} has reported up == 0 for {{ $g.webhookDownFor }}: no
+              webhook pod answers on its metrics port. The webhooks fail
+              closed, so if the pods are also missing from the Service's
+              ready endpoints, creates and updates of ExternalSecrets,
+              SecretStores and ClusterSecretStores are refused. Confirm with
+              `kubectl -n {{ $gns }} get endpointslices` and a server-side
+              dry-run of one ExternalSecret (`kubectl apply --dry-run=server`),
+              then check the pods, their events and their logs; as a last
               resort the webhook configurations can be set to ignore failures.
             {{- with (include "platform-alerts.runbook" (dict "root" $ "alert" "ESOWebhookDown")) }}{{ . | nindent 12 }}{{- end }}
-        # No webhook is reporting at all: the pod is gone or no longer scraped.
-        # The same outage as above, which `== 0` cannot see once the series is
-        # stale.
+        # One webhook pod that does not answer while another replica of the
+        # same Service does.
+        #
+        # Only selected while another replica of that Service answers
+        # (`and on ... == 1`), so it never fires together with
+        # ESOWebhookDown: a full outage is that rule's, and a single-replica
+        # webhook that is down pages there, as before.
+        - alert: ESOWebhookReplicaDown
+          expr: >-
+            (max by ({{ $b }}namespace, job, pod) (up{namespace="{{ $gns }}", job=~"{{ $g.webhookJob }}"}) == 0)
+            and on ({{ $c }}namespace, job)
+            (max by ({{ $b }}namespace, job) (up{namespace="{{ $gns }}", job=~"{{ $g.webhookJob }}"}) == 1)
+          for: {{ $g.webhookDownFor }}
+          labels:
+            {{- include "platform-alerts.labels" (dict "root" $ "severity" $g.warningSeverity "omit" $omit) | nindent 12 }}
+          annotations:
+            summary: "The External Secrets webhook pod {{`{{ $labels.pod }}`}} has not answered its scrape for {{ $g.webhookDownFor }}"
+            description: >-
+              The pod {{`{{ $labels.pod }}`}} of the webhook Service
+              {{`{{ $labels.job }}`}} has reported up == 0 for {{ $g.webhookDownFor }},
+              while another replica of the same Service answers. Admission is
+              served by the answering replica as long as it is a ready
+              endpoint; the webhook has lost its spare. Check the pod, its
+              events and its node.
+            {{- with (include "platform-alerts.runbook" (dict "root" $ "alert" "ESOWebhookReplicaDown")) }}{{ . | nindent 12 }}{{- end }}
+        # A webhook Service that stopped reporting: its targets are gone or no
+        # longer scraped, which `== 0` above cannot see once the series are
+        # stale. Per cluster and per `job`, so one webhook Service vanishing
+        # is not hidden by another one (or another cluster's) still
+        # reporting; nothing reporting at all fires through the whole-store
+        # `absent()`.
         - alert: ESOWebhookAbsent
           expr: >-
-            {{ include "platform-alerts.absentGuard" (dict "root" $ "sel" (printf `up{namespace="%s", job=~"%s"}` $gns $g.webhookJob)) }}
+            {{ include "platform-alerts.absentGuard" (dict "root" $ "sel" (printf `up{namespace="%s", job=~"%s"}` $gns $g.webhookJob) "by" (list "job")) }}
           for: {{ $g.webhookDownFor }}
           labels:
             {{- include "platform-alerts.labels" (dict "root" $ "severity" $g.severity "omit" $.Values.clusterLabel) | nindent 12 }}
           annotations:
-            summary: "No External Secrets webhook has been scraped for {{ $g.webhookDownFor }}{{ include "platform-alerts.onCluster" $ }}"
+            summary: "An External Secrets webhook has not been scraped for {{ $g.webhookDownFor }}{{ include "platform-alerts.onCluster" $ }}"
             description: >-
-              up{namespace="{{ $gns }}", job=~"{{ $g.webhookJob }}"} has not
-              been seen in {{ $g.webhookDownFor }}{{ include "platform-alerts.onCluster" $ }}: the webhook Deployment is
-              gone or not scraped. If it is gone the webhooks fail closed and
-              writes of ExternalSecrets and SecretStores are refused.
+              up{namespace="{{ $gns }}", job=~"{{ $g.webhookJob }}"}{{`{{ with $labels.job }} for {{ . }}{{ end }}`}}
+              has not been seen in {{ $g.webhookDownFor }}{{ include "platform-alerts.onCluster" $ }}: the webhook
+              Deployment is gone, has no pods, or is no longer scraped. Its
+              admission state is unknown, not measured: if the Service has no
+              ready endpoints the webhooks fail closed and writes of
+              ExternalSecrets and SecretStores are refused. Check
+              `kubectl -n {{ $gns }} get deploy,endpointslices` and the
+              ServiceMonitor.
             {{- with (include "platform-alerts.runbook" (dict "root" $ "alert" "ESOWebhookAbsent")) }}{{ . | nindent 12 }}{{- end }}
         # An ExternalSecret that is not Ready.
         #
@@ -1746,13 +1848,15 @@ spec:
               throttling or a bad spec: the controller's log names the
               resource.
             {{- with (include "platform-alerts.runbook" (dict "root" $ "alert" "ACKReconcileErrors")) }}{{ . | nindent 12 }}{{- end }}
-        # Terminal reconcile errors: a resource that needs a human.
+        # Terminal reconcile errors: an EVENT, not a state.
         #
         # A terminal error is one the controller will not retry (an invalid
         # spec, a name that is taken). The counter only moves when the error
-        # is first found, so the alert lasts `window` and then clears with the
-        # resource still broken: the Terminal condition on the object is what
-        # stays.
+        # is first found, so the alert lasts `window` and then resolves with
+        # the resource possibly still broken: "resolved" here means only "no
+        # new terminal error within the window". The `ACK.Terminal` condition
+        # on the object is what stays; `terminalCondition` below alerts on
+        # that, per object.
         - alert: ACKTerminalReconcileErrors
           expr: >-
             sum by ({{ $b }}namespace, controller) (
@@ -1762,14 +1866,77 @@ spec:
           labels:
             {{- include "platform-alerts.labels" (dict "root" $ "severity" $g.warningSeverity "omit" $omit) | nindent 12 }}
           annotations:
-            summary: "ACK controller {{`{{ $labels.namespace }}`}} hit a terminal error on {{`{{ $labels.controller }}`}}"
+            summary: "ACK controller {{`{{ $labels.namespace }}`}} hit a new terminal error on {{`{{ $labels.controller }}`}}"
             description: >-
-              A resource of kind {{`{{ $labels.controller }}`}} reached a terminal
-              error in {{`{{ $labels.namespace }}`}} within the last
-              {{ $g.terminalErrors.window }}. The controller will not retry it:
-              `kubectl get` the resources of that kind and read the
-              `ACK.Terminal` condition's message.
+              The terminal-error counter of {{`{{ $labels.controller }}`}} in
+              {{`{{ $labels.namespace }}`}} rose within the last
+              {{ $g.terminalErrors.window }}: a resource of that kind reached
+              an error the controller will not retry. This alert resolves
+              once no NEW terminal error has been counted for
+              {{ $g.terminalErrors.window }}, which is not evidence that the
+              resource recovered. `kubectl get` the resources of that kind and
+              read their `ACK.Terminal` condition; that condition, not this
+              alert, says whether one is still broken
+              {{- if ($g.terminalCondition).enabled }} (ACKResourceTerminal
+              tracks it per object){{ end }}.
             {{- with (include "platform-alerts.runbook" (dict "root" $ "alert" "ACKTerminalReconcileErrors")) }}{{ . | nindent 12 }}{{- end }}
+        {{- if ($g.terminalCondition).enabled }}
+        {{- $tc := $g.terminalCondition }}
+        # An ACK resource that carries ACK.Terminal=True: a STATE, per object.
+        #
+        # `ack_resource_condition` is kube-state-metrics' customResourceState
+        # (charts/observability-emitters
+        # `kubeStateMetrics.customResources.ack`): one series per condition
+        # currently on each object of the listed ACK API groups, 1 when the
+        # condition's status is True. `customresource_kind` comes from
+        # kube-state-metrics itself, `namespace` and `name` from the object.
+        # The alert lasts as long as the condition does, and each object is
+        # its own alert, so one recovering does not resolve another.
+        # Deleting the object removes its series and resolves its alert
+        # (nothing is left to fix); the exporter stopping is
+        # ACKResourceConditionsAbsent's, not a silent resolve of this one.
+        - alert: ACKResourceTerminal
+          expr: >-
+            max by ({{ $b }}customresource_group, customresource_kind, namespace, name) (
+              ack_resource_condition{type="ACK.Terminal"{{ with $tc.namespace }}, namespace=~"{{ . }}"{{ end }}}
+            ) == 1
+          for: {{ $tc.for }}
+          labels:
+            {{- include "platform-alerts.labels" (dict "root" $ "severity" $tc.severity "omit" $omit) | nindent 12 }}
+          annotations:
+            summary: "ACK {{`{{ $labels.customresource_kind }}`}} {{`{{ $labels.namespace }}`}}/{{`{{ $labels.name }}`}} is in a terminal state"
+            description: >-
+              The {{`{{ $labels.customresource_kind }}`}} {{`{{ $labels.name }}`}} in
+              {{`{{ $labels.namespace }}`}} has carried the condition
+              ACK.Terminal=True for {{ $tc.for }}: its controller will not
+              retry it until its spec changes. Read the condition's message
+              (`kubectl -n {{`{{ $labels.namespace }}`}} get
+              {{`{{ $labels.customresource_kind }}`}} {{`{{ $labels.name }}`}} -o yaml`),
+              fix the spec or the AWS side it names, or delete the object.
+              This alert resolves when the condition clears or the object is
+              deleted.
+            {{- with (include "platform-alerts.runbook" (dict "root" $ "alert" "ACKResourceTerminal")) }}{{ . | nindent 12 }}{{- end }}
+        # The deadman for ACKResourceTerminal: kube-state-metrics no longer
+        # exports any ACK resource condition. Every ACK object carries at
+        # least ACK.ResourceSynced, so on a cluster that holds ACK objects
+        # the series is never legitimately empty; a cluster whose last ACK
+        # object was deleted fires this too, by design (silence it there).
+        - alert: ACKResourceConditionsAbsent
+          expr: >-
+            {{ include "platform-alerts.absentGuard" (dict "root" $ "sel" "ack_resource_condition") }}
+          for: {{ $tc.absentFor }}
+          labels:
+            {{- include "platform-alerts.labels" (dict "root" $ "severity" $g.warningSeverity "omit" $.Values.clusterLabel) | nindent 12 }}
+          annotations:
+            summary: "kube-state-metrics has not exported ACK resource conditions for {{ $tc.absentFor }}{{ include "platform-alerts.onCluster" $ }}"
+            description: >-
+              ack_resource_condition has not been seen in {{ $tc.absentFor }}{{ include "platform-alerts.onCluster" $ }},
+              so ACKResourceTerminal cannot fire even if an object is stuck.
+              Check that `kubeStateMetrics.customResources.ack` is on in
+              observability-emitters with the controllers' API groups
+              listed, and that kube-state-metrics is scraped.
+            {{- with (include "platform-alerts.runbook" (dict "root" $ "alert" "ACKResourceConditionsAbsent")) }}{{ . | nindent 12 }}{{- end }}
+        {{- end }}
         # A controller that panicked in a reconcile.
         #
         # controller-runtime recovers the panic and counts it; the object is

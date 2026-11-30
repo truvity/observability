@@ -328,44 +328,84 @@ spec:
     - name: platform-alerts.eso
       interval: 1m
       rules:
-        # The admission webhook is down.
+        # No replica of a webhook Service answers its metrics scrape.
         #
         # Both validating webhooks of External Secrets Operator
         # (ExternalSecret and SecretStore validation) fail closed
-        # (`failurePolicy: Fail`): while the webhook pod does not answer,
-        # the API server refuses every create and update of an ExternalSecret,
-        # SecretStore and ClusterSecretStore, which blocks every deploy that
-        # carries one. Highest severity in the group.
+        # (`failurePolicy: Fail`). The rule is per webhook Service (`job` is
+        # the Service its ServiceMonitor scrapes through, so it survives pod
+        # replacement and keeps two installations apart), not per pod: while
+        # one replica still answers it is a ready endpoint and admission goes
+        # on, so one pod down is ESOWebhookReplicaDown below. What is measured
+        # is the scrape of the webhook pods' metrics port, not an admission
+        # request: the text says so, and names the check that proves the
+        # rest.
         - alert: ESOWebhookDown
           expr: >-
-            max by (k8s_cluster_name, pod) (up{namespace="external-secrets", job=~"external-secrets-webhook.*"}) == 0
+            max by (k8s_cluster_name, namespace, job) (up{namespace="external-secrets", job=~"external-secrets-webhook.*"}) == 0
           for: 5m
           labels:
             severity: critical
           annotations:
-            summary: "The External Secrets webhook {{ $labels.pod }} has not answered its scrape for 5m"
+            summary: "No replica of the External Secrets webhook {{ $labels.job }} has answered its scrape for 5m"
             description: >-
-              The webhook pod {{ $labels.pod }} does not answer. The
-              webhooks fail closed, so writes of ExternalSecrets, SecretStores
-              and ClusterSecretStores are being refused cluster-wide. Check the
-              pod in namespace external-secrets, its events and its log; as a last
+              Every scrape target of the webhook Service {{ $labels.job }}
+              in external-secrets has reported up == 0 for 5m: no
+              webhook pod answers on its metrics port. The webhooks fail
+              closed, so if the pods are also missing from the Service's
+              ready endpoints, creates and updates of ExternalSecrets,
+              SecretStores and ClusterSecretStores are refused. Confirm with
+              `kubectl -n external-secrets get endpointslices` and a server-side
+              dry-run of one ExternalSecret (`kubectl apply --dry-run=server`),
+              then check the pods, their events and their logs; as a last
               resort the webhook configurations can be set to ignore failures.
-        # No webhook is reporting at all: the pod is gone or no longer scraped.
-        # The same outage as above, which `== 0` cannot see once the series is
-        # stale.
+        # One webhook pod that does not answer while another replica of the
+        # same Service does.
+        #
+        # Only selected while another replica of that Service answers
+        # (`and on ... == 1`), so it never fires together with
+        # ESOWebhookDown: a full outage is that rule's, and a single-replica
+        # webhook that is down pages there, as before.
+        - alert: ESOWebhookReplicaDown
+          expr: >-
+            (max by (k8s_cluster_name, namespace, job, pod) (up{namespace="external-secrets", job=~"external-secrets-webhook.*"}) == 0)
+            and on (k8s_cluster_name, namespace, job)
+            (max by (k8s_cluster_name, namespace, job) (up{namespace="external-secrets", job=~"external-secrets-webhook.*"}) == 1)
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "The External Secrets webhook pod {{ $labels.pod }} has not answered its scrape for 5m"
+            description: >-
+              The pod {{ $labels.pod }} of the webhook Service
+              {{ $labels.job }} has reported up == 0 for 5m,
+              while another replica of the same Service answers. Admission is
+              served by the answering replica as long as it is a ready
+              endpoint; the webhook has lost its spare. Check the pod, its
+              events and its node.
+        # A webhook Service that stopped reporting: its targets are gone or no
+        # longer scraped, which `== 0` above cannot see once the series are
+        # stale. Per cluster and per `job`, so one webhook Service vanishing
+        # is not hidden by another one (or another cluster's) still
+        # reporting; nothing reporting at all fires through the whole-store
+        # `absent()`.
         - alert: ESOWebhookAbsent
           expr: >-
-            (group by (k8s_cluster_name) (max_over_time(up{namespace="external-secrets", job=~"external-secrets-webhook.*", k8s_cluster_name!=""}[1d])) unless group by (k8s_cluster_name) (up{namespace="external-secrets", job=~"external-secrets-webhook.*", k8s_cluster_name!=""})) or (absent(up{namespace="external-secrets", job=~"external-secrets-webhook.*"}) unless on() group(max_over_time(up{namespace="external-secrets", job=~"external-secrets-webhook.*"}[1d])))
+            (group by (k8s_cluster_name, job) (max_over_time(up{namespace="external-secrets", job=~"external-secrets-webhook.*", k8s_cluster_name!=""}[1d])) unless group by (k8s_cluster_name, job) (up{namespace="external-secrets", job=~"external-secrets-webhook.*", k8s_cluster_name!=""})) or (absent(up{namespace="external-secrets", job=~"external-secrets-webhook.*"}) unless on() group(max_over_time(up{namespace="external-secrets", job=~"external-secrets-webhook.*"}[1d])))
           for: 5m
           labels:
             severity: critical
           annotations:
-            summary: "No External Secrets webhook has been scraped for 5m{{ with $labels.k8s_cluster_name }} on cluster {{ . }}{{ end }}"
+            summary: "An External Secrets webhook has not been scraped for 5m{{ with $labels.k8s_cluster_name }} on cluster {{ . }}{{ end }}"
             description: >-
-              up{namespace="external-secrets", job=~"external-secrets-webhook.*"} has not
-              been seen in 5m{{ with $labels.k8s_cluster_name }} on cluster {{ . }}{{ end }}: the webhook Deployment is
-              gone or not scraped. If it is gone the webhooks fail closed and
-              writes of ExternalSecrets and SecretStores are refused.
+              up{namespace="external-secrets", job=~"external-secrets-webhook.*"}{{ with $labels.job }} for {{ . }}{{ end }}
+              has not been seen in 5m{{ with $labels.k8s_cluster_name }} on cluster {{ . }}{{ end }}: the webhook
+              Deployment is gone, has no pods, or is no longer scraped. Its
+              admission state is unknown, not measured: if the Service has no
+              ready endpoints the webhooks fail closed and writes of
+              ExternalSecrets and SecretStores are refused. Check
+              `kubectl -n external-secrets get deploy,endpointslices` and the
+              ServiceMonitor.
         # An ExternalSecret that is not Ready.
         #
         # `externalsecret_status_condition` is 1 on the series of the
@@ -583,13 +623,15 @@ spec:
               The resources are retried and may be failing on AWS permissions,
               throttling or a bad spec: the controller's log names the
               resource.
-        # Terminal reconcile errors: a resource that needs a human.
+        # Terminal reconcile errors: an EVENT, not a state.
         #
         # A terminal error is one the controller will not retry (an invalid
         # spec, a name that is taken). The counter only moves when the error
-        # is first found, so the alert lasts `window` and then clears with the
-        # resource still broken: the Terminal condition on the object is what
-        # stays.
+        # is first found, so the alert lasts `window` and then resolves with
+        # the resource possibly still broken: "resolved" here means only "no
+        # new terminal error within the window". The `ACK.Terminal` condition
+        # on the object is what stays; `terminalCondition` below alerts on
+        # that, per object.
         - alert: ACKTerminalReconcileErrors
           expr: >-
             sum by (k8s_cluster_name, namespace, controller) (
@@ -599,13 +641,17 @@ spec:
           labels:
             severity: warning
           annotations:
-            summary: "ACK controller {{ $labels.namespace }} hit a terminal error on {{ $labels.controller }}"
+            summary: "ACK controller {{ $labels.namespace }} hit a new terminal error on {{ $labels.controller }}"
             description: >-
-              A resource of kind {{ $labels.controller }} reached a terminal
-              error in {{ $labels.namespace }} within the last
-              1h. The controller will not retry it:
-              `kubectl get` the resources of that kind and read the
-              `ACK.Terminal` condition's message.
+              The terminal-error counter of {{ $labels.controller }} in
+              {{ $labels.namespace }} rose within the last
+              1h: a resource of that kind reached
+              an error the controller will not retry. This alert resolves
+              once no NEW terminal error has been counted for
+              1h, which is not evidence that the
+              resource recovered. `kubectl get` the resources of that kind and
+              read their `ACK.Terminal` condition; that condition, not this
+              alert, says whether one is still broken.
         # A controller that panicked in a reconcile.
         #
         # controller-runtime recovers the panic and counts it; the object is

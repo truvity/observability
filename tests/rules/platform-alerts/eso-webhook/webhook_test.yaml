@@ -1,0 +1,183 @@
+# groups.eso webhook rules (#512): a full outage of a webhook Service is
+# critical, one replica down while another answers is a warning, and a
+# webhook Service that stops reporting is the absence alert.
+rule_files:
+- rules.yaml
+evaluation_interval: 1m
+tests:
+- name: '#512 reproducer, corrected: one bad and one healthy replica warn, never page'
+  interval: 1m
+  input_series:
+  - series: 'up{k8s_cluster_name="a",namespace="external-secrets",job="external-secrets-webhook",pod="bad"}'
+    values: '0x30'
+  - series: 'up{k8s_cluster_name="a",namespace="external-secrets",job="external-secrets-webhook",pod="good"}'
+    values: 1x30
+  alert_rule_test:
+  - eval_time: 20m
+    groupname: platform-alerts.eso
+    alertname: ESOWebhookDown
+    exp_alerts: []
+  - eval_time: 20m
+    groupname: platform-alerts.eso
+    alertname: ESOWebhookReplicaDown
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        k8s_cluster_name: a
+        namespace: external-secrets
+        job: external-secrets-webhook
+        pod: bad
+      exp_annotations:
+        summary: The External Secrets webhook pod bad has not answered its scrape for 5m
+        description: The pod bad of the webhook Service external-secrets-webhook has reported up == 0 for 5m, while another replica of the same Service answers. Admission is served by the answering replica as long as it is a ready endpoint; the webhook has lost its spare. Check the pod, its events and its node.
+  - eval_time: 20m
+    groupname: platform-alerts.eso
+    alertname: ESOWebhookAbsent
+    exp_alerts: []
+- name: every replica unavailable is the full-outage critical, and no replica warning
+  interval: 1m
+  input_series:
+  - series: 'up{k8s_cluster_name="a",namespace="external-secrets",job="external-secrets-webhook",pod="w-0"}'
+    values: '0x30'
+  - series: 'up{k8s_cluster_name="a",namespace="external-secrets",job="external-secrets-webhook",pod="w-1"}'
+    values: '0x30'
+  alert_rule_test:
+  - eval_time: 20m
+    groupname: platform-alerts.eso
+    alertname: ESOWebhookDown
+    exp_alerts:
+    - exp_labels:
+        severity: critical
+        k8s_cluster_name: a
+        namespace: external-secrets
+        job: external-secrets-webhook
+      exp_annotations:
+        summary: No replica of the External Secrets webhook external-secrets-webhook has answered its scrape for 5m
+        description: 'Every scrape target of the webhook Service external-secrets-webhook in external-secrets has reported up == 0 for 5m: no webhook pod answers on its metrics port. The webhooks fail closed, so if the pods are also missing from the Service''s ready endpoints, creates and updates of ExternalSecrets, SecretStores and ClusterSecretStores are refused. Confirm with `kubectl -n external-secrets get endpointslices` and a server-side dry-run of one ExternalSecret (`kubectl apply --dry-run=server`), then check the pods, their events and their logs; as a last resort the webhook configurations can be set to ignore failures.'
+  - eval_time: 20m
+    groupname: platform-alerts.eso
+    alertname: ESOWebhookReplicaDown
+    exp_alerts: []
+- name: a single-replica webhook that is down pages as before
+  interval: 1m
+  input_series:
+  - series: 'up{k8s_cluster_name="a",namespace="external-secrets",job="external-secrets-webhook",pod="w-0"}'
+    values: '0x30'
+  alert_rule_test:
+  - eval_time: 20m
+    groupname: platform-alerts.eso
+    alertname: ESOWebhookDown
+    exp_alerts:
+    - exp_labels:
+        severity: critical
+        k8s_cluster_name: a
+        namespace: external-secrets
+        job: external-secrets-webhook
+      exp_annotations:
+        summary: No replica of the External Secrets webhook external-secrets-webhook has answered its scrape for 5m
+        description: 'Every scrape target of the webhook Service external-secrets-webhook in external-secrets has reported up == 0 for 5m: no webhook pod answers on its metrics port. The webhooks fail closed, so if the pods are also missing from the Service''s ready endpoints, creates and updates of ExternalSecrets, SecretStores and ClusterSecretStores are refused. Confirm with `kubectl -n external-secrets get endpointslices` and a server-side dry-run of one ExternalSecret (`kubectl apply --dry-run=server`), then check the pods, their events and their logs; as a last resort the webhook configurations can be set to ignore failures.'
+  - eval_time: 20m
+    groupname: platform-alerts.eso
+    alertname: ESOWebhookReplicaDown
+    exp_alerts: []
+- name: replica warning gives way to the critical when the last replica goes, and the pod is replaced
+  interval: 1m
+  input_series:
+  - series: 'up{k8s_cluster_name="a",namespace="external-secrets",job="external-secrets-webhook",pod="w-0"}'
+    values: '0x60'
+  - series: 'up{k8s_cluster_name="a",namespace="external-secrets",job="external-secrets-webhook",pod="w-1"}'
+    values: 1x20 0x40
+  alert_rule_test:
+  - eval_time: 15m
+    groupname: platform-alerts.eso
+    alertname: ESOWebhookReplicaDown
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        k8s_cluster_name: a
+        namespace: external-secrets
+        job: external-secrets-webhook
+        pod: w-0
+      exp_annotations:
+        summary: The External Secrets webhook pod w-0 has not answered its scrape for 5m
+        description: The pod w-0 of the webhook Service external-secrets-webhook has reported up == 0 for 5m, while another replica of the same Service answers. Admission is served by the answering replica as long as it is a ready endpoint; the webhook has lost its spare. Check the pod, its events and its node.
+  - eval_time: 40m
+    groupname: platform-alerts.eso
+    alertname: ESOWebhookReplicaDown
+    exp_alerts: []
+  - eval_time: 40m
+    groupname: platform-alerts.eso
+    alertname: ESOWebhookDown
+    exp_alerts:
+    - exp_labels:
+        severity: critical
+        k8s_cluster_name: a
+        namespace: external-secrets
+        job: external-secrets-webhook
+      exp_annotations:
+        summary: No replica of the External Secrets webhook external-secrets-webhook has answered its scrape for 5m
+        description: 'Every scrape target of the webhook Service external-secrets-webhook in external-secrets has reported up == 0 for 5m: no webhook pod answers on its metrics port. The webhooks fail closed, so if the pods are also missing from the Service''s ready endpoints, creates and updates of ExternalSecrets, SecretStores and ClusterSecretStores are refused. Confirm with `kubectl -n external-secrets get endpointslices` and a server-side dry-run of one ExternalSecret (`kubectl apply --dry-run=server`), then check the pods, their events and their logs; as a last resort the webhook configurations can be set to ignore failures.'
+- name: all webhook targets disappearing is the absence alert, which == 0 cannot see
+  interval: 1m
+  input_series:
+  - series: 'up{k8s_cluster_name="a",namespace="external-secrets",job="external-secrets-webhook",pod="w-0"}'
+    values: 1x10
+  - series: 'up{k8s_cluster_name="a",namespace="external-secrets",job="external-secrets-webhook",pod="w-1"}'
+    values: 1x10
+  alert_rule_test:
+  - eval_time: 40m
+    groupname: platform-alerts.eso
+    alertname: ESOWebhookAbsent
+    exp_alerts:
+    - exp_labels:
+        severity: critical
+        k8s_cluster_name: a
+        job: external-secrets-webhook
+      exp_annotations:
+        summary: An External Secrets webhook has not been scraped for 5m on cluster a
+        description: 'up{namespace="external-secrets", job=~"external-secrets-webhook.*"} for external-secrets-webhook has not been seen in 5m on cluster a: the webhook Deployment is gone, has no pods, or is no longer scraped. Its admission state is unknown, not measured: if the Service has no ready endpoints the webhooks fail closed and writes of ExternalSecrets and SecretStores are refused. Check `kubectl -n external-secrets get deploy,endpointslices` and the ServiceMonitor.'
+  - eval_time: 40m
+    groupname: platform-alerts.eso
+    alertname: ESOWebhookDown
+    exp_alerts: []
+- name: other clusters and other webhook Services neither mask nor join an outage
+  interval: 1m
+  input_series:
+  - series: 'up{k8s_cluster_name="a",namespace="external-secrets",job="external-secrets-webhook",pod="w-0"}'
+    values: '0x40'
+  - series: 'up{k8s_cluster_name="a",namespace="external-secrets",job="external-secrets-webhook",pod="w-1"}'
+    values: '0x40'
+  - series: 'up{k8s_cluster_name="b",namespace="external-secrets",job="external-secrets-webhook",pod="w-0"}'
+    values: 1x40
+  - series: 'up{k8s_cluster_name="a",namespace="external-secrets",job="external-secrets-webhook-two",pod="t-0"}'
+    values: 1x40
+  - series: 'up{k8s_cluster_name="b",namespace="external-secrets",job="external-secrets-webhook-two",pod="t-0"}'
+    values: 1x10
+  alert_rule_test:
+  - eval_time: 35m
+    groupname: platform-alerts.eso
+    alertname: ESOWebhookDown
+    exp_alerts:
+    - exp_labels:
+        severity: critical
+        k8s_cluster_name: a
+        namespace: external-secrets
+        job: external-secrets-webhook
+      exp_annotations:
+        summary: No replica of the External Secrets webhook external-secrets-webhook has answered its scrape for 5m
+        description: 'Every scrape target of the webhook Service external-secrets-webhook in external-secrets has reported up == 0 for 5m: no webhook pod answers on its metrics port. The webhooks fail closed, so if the pods are also missing from the Service''s ready endpoints, creates and updates of ExternalSecrets, SecretStores and ClusterSecretStores are refused. Confirm with `kubectl -n external-secrets get endpointslices` and a server-side dry-run of one ExternalSecret (`kubectl apply --dry-run=server`), then check the pods, their events and their logs; as a last resort the webhook configurations can be set to ignore failures.'
+  - eval_time: 35m
+    groupname: platform-alerts.eso
+    alertname: ESOWebhookReplicaDown
+    exp_alerts: []
+  - eval_time: 35m
+    groupname: platform-alerts.eso
+    alertname: ESOWebhookAbsent
+    exp_alerts:
+    - exp_labels:
+        severity: critical
+        k8s_cluster_name: b
+        job: external-secrets-webhook-two
+      exp_annotations:
+        summary: An External Secrets webhook has not been scraped for 5m on cluster b
+        description: 'up{namespace="external-secrets", job=~"external-secrets-webhook.*"} for external-secrets-webhook-two has not been seen in 5m on cluster b: the webhook Deployment is gone, has no pods, or is no longer scraped. Its admission state is unknown, not measured: if the Service has no ready endpoints the webhooks fail closed and writes of ExternalSecrets and SecretStores are refused. Check `kubectl -n external-secrets get deploy,endpointslices` and the ServiceMonitor.'

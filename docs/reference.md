@@ -573,6 +573,9 @@ not guessed; the values.yaml comment lists each.
 | `warningSeverity` | enum | `warning` | Every other alert in the group. |
 | `brokerDownFor` / `routesFor` / `leaderFor` | duration | `5m` / `10m` / `5m` | Hold times of the matching alerts. |
 | `backlog.window` / `.minPending` / `.for` | duration / int / duration | `15m` / `100` / `5m` | The backlog must stay above `minPending` for the whole window and grow over it. |
+| `stalled.enabled` | bool | `false` | Renders `NATSConsumerStalled`: outstanding work (`nats_consumer_num_pending` + `nats_consumer_num_ack_pending`) above `stalled.minPending` for the whole `stalled.window` while the ack floor (`nats_consumer_ack_floor_consumer_seq`) did not move, whether or not the backlog grows. One alert per cluster, account, stream and consumer, however many brokers report it. Resolves only when the ack floor moves or the work drops below `minPending`, never because producers went quiet. |
+| `stalled.window` / `.minPending` / `.for` / `.severity` | duration / int / duration / enum | `30m` / `100` / `15m` / `warning` | |
+| `stalled.excludeConsumers` / `.excludeStreams` | string (regex) | `""` | Consumers (over `consumer_name`) and streams (over `stream_name`) paused or drained in batches on purpose, left out of the rule. Empty excludes none. |
 | `slowConsumers.window` / `.for` | duration | `10m` / `5m` | Window of the `increase`, and the hold. |
 | `storage.ratio` / `.for` | number / duration | `0.8` / `15m` | Fraction of the configured JetStream store. |
 | `memory.namespace` / `.container` / `.ratio` / `.for` | string / string / number / duration | `nats` / `nats` / `0.9` / `10m` | Working set over the container's memory limit. |
@@ -582,8 +585,8 @@ not guessed; the values.yaml comment lists each.
 Alerts: `NATSBrokerDown`, `NATSClusterRoutesMissing` (fewer routes than
 peers x `cluster.pool_size`; a healthy 3-broker cluster reads 8, not 2),
 `NATSJetStreamNoMetaLeader`, `NATSStreamNoLeader`,
-`NATSConsumerBacklogGrowing`, `NATSSlowConsumers`,
-`NATSJetStreamStorageHigh`, `NATSMemoryNearLimit` (from cadvisor and
+`NATSConsumerBacklogGrowing`, `NATSConsumerStalled` (opt-in),
+`NATSSlowConsumers`, `NATSJetStreamStorageHigh`, `NATSMemoryNearLimit` (from cadvisor and
 kube-state-metrics: the broker has no limit metric of its own),
 `NATSMetricsAbsent`. There is no authorization or auth-callout error
 metric in the exporter, so there is no rule for it.
@@ -626,10 +629,10 @@ and survives as `exported_namespace` under `honor_labels: false`, which
 |---|---|---|---|
 | `enabled` | bool | `false` | Renders the group. |
 | `namespace` | string | `external-secrets` | Where the operator runs: selects the target's own `namespace`, which keeps another controller's workqueue and reconcile series out. |
-| `webhookJob` | string (regex) | `external-secrets-webhook.*` | The webhook's `job`. |
-| `severity` | enum | `critical` | The webhook alerts: both validating webhooks fail closed, so while it is down every write of an ExternalSecret, SecretStore or ClusterSecretStore is refused. |
-| `warningSeverity` | enum | `warning` | Everything else. |
-| `webhookDownFor` | duration | `5m` | Hold of the two webhook alerts. |
+| `webhookJob` | string (regex) | `external-secrets-webhook.*` | The webhook's `job` (the Service its ServiceMonitor scrapes through: one identity per webhook Service, stable across pod replacement). |
+| `severity` | enum | `critical` | `ESOWebhookDown` (no replica of a webhook Service answers its scrape, per cluster, `namespace, job`) and `ESOWebhookAbsent` (a webhook Service stopped reporting, per cluster and `job`): both validating webhooks fail closed, so with no ready endpoint every write of an ExternalSecret, SecretStore or ClusterSecretStore is refused. The alerts state the scrape evidence and name the endpoint and dry-run checks that confirm admission failure. |
+| `warningSeverity` | enum | `warning` | `ESOWebhookReplicaDown` (one webhook pod down while another replica of the same Service answers; never together with `ESOWebhookDown`), and everything else. |
+| `webhookDownFor` | duration | `5m` | Hold of the three webhook alerts. |
 | `notReadyFor` / `storeNotReadyFor` | duration | `15m` / `10m` | An ExternalSecret, and a SecretStore or ClusterSecretStore, with Ready False. |
 | `reconcileErrors.window` / `.for` | duration | `15m` / `15m` | `for` equal to `window` means one isolated error never fires: errors must keep arriving. |
 | `providerErrors.window` / `.for` | duration | `10m` / `10m` | The same shape, over `externalsecret_provider_api_calls_count{status="error"}`. |
@@ -637,7 +640,8 @@ and survives as `exported_namespace` under `honor_labels: false`, which
 | `absentFor` | duration | `15m` | Nothing in `namespace` scraped. |
 | `keepClusterLabel` | bool | `false` | As `groups.pendingPods.keepClusterLabel`; not applied to the `absent` alerts, which always keep their own cluster label (see `absentLookback`). |
 
-Alerts: `ESOWebhookDown`, `ESOWebhookAbsent`, `ESOExternalSecretNotReady`,
+Alerts: `ESOWebhookDown`, `ESOWebhookReplicaDown`, `ESOWebhookAbsent`,
+`ESOExternalSecretNotReady`,
 `ESOSecretStoreNotReady`, `ESOClusterSecretStoreNotReady`,
 `ESOReconcileErrors`, `ESOProviderAPIErrors`, `ESOWorkqueueStuck`,
 `ESOMetricsAbsent`.
@@ -659,12 +663,15 @@ has no result label, so AWS throttling cannot be alerted on.
 | `warningSeverity` | enum | `warning` | One replica that does not answer while another one of the same controller does (`ACKControllerReplicaDown`, per pod: with leader election the other replica holds the lease and reconciles, but there is no spare), and the error and panic alerts. |
 | `downFor` / `absentFor` | duration | `5m` / `10m` | `downFor` holds both the controller and the replica rule. |
 | `reconcileErrors.window` / `.for` | duration | `15m` / `15m` | `for` equal to `window`: errors must keep arriving. |
-| `terminalErrors.window` / `.for` | duration | `1h` / `1m` | A terminal error is counted once, when found, so the alert lasts `window` after it and then clears with the resource still broken: the `ACK.Terminal` condition on the object is what stays. |
+| `terminalErrors.window` / `.for` | duration | `1h` / `1m` | `ACKTerminalReconcileErrors` is an event: a terminal error is counted once, when found, so the alert lasts `window` after it and then resolves, meaning "no new terminal error within the window", not that the resource recovered. The `ACK.Terminal` condition on the object is what stays; `terminalCondition` alerts on it. |
+| `terminalCondition.enabled` | bool | `false` | Renders `ACKResourceTerminal`, one alert per object (cluster, `customresource_group`, `customresource_kind`, `namespace`, `name`) carrying `ACK.Terminal=True`, for as long as it does, and its deadman `ACKResourceConditionsAbsent`. Reads `ack_resource_condition` from `observability-emitters`' `kubeStateMetrics.customResources.ack` (turn both on). Clearing the condition or deleting the object resolves that object's alert only; the exporter going silent is the deadman, not a resolve. |
+| `terminalCondition.namespace` / `.for` / `.severity` / `.absentFor` | regex / duration / enum / duration | `""` / `15m` / `warning` / `30m` | `namespace` narrows the OBJECTS' namespaces (empty: all). The deadman also fires on a cluster whose last ACK object was deleted. |
 | `panics.window` / `.for` | duration | `15m` / `1m` | |
 | `keepClusterLabel` | bool | `false` | As `groups.pendingPods.keepClusterLabel`; not applied to the `absent` alert, which always keeps its own cluster label (see `absentLookback`). |
 
 Alerts: `ACKControllerDown`, `ACKControllerReplicaDown`,
 `ACKControllerAbsent`, `ACKReconcileErrors`, `ACKTerminalReconcileErrors`,
+`ACKResourceTerminal` and `ACKResourceConditionsAbsent` (opt-in),
 `ACKReconcilePanics`.
 
 ### `groups.upstream` — the vendored upstream rule pack (0.70.0)
@@ -2306,6 +2313,7 @@ with underscores, which is how they match the agent's labels.
 | `kubeStateMetrics.customResources.kargo.enabled` | bool | `false` (0.9.0) | `kargo_stage_condition` / `kargo_promotion_phase`, the shape `charts/platform-alerts`' `groups.kargo` reads (see docs/reference.md's own section on it) — without hand-writing kube-state-metrics' `customResourceState.config` and `rbac.extraRules`. Grants only `get`/`list`/`watch` on `stages.kargo.akuity.io` / `promotions.kargo.akuity.io`. Whenever `kubeStateMetrics.enabled` is true (this preset on or off), this chart pins `kube-state-metrics.customResourceState.enabled: true` / `.create: false` and renders the ConfigMap itself (empty when no preset is on) — **refused together with a consumer-authored `kube-state-metrics.customResourceState.config`**, which would otherwise never be read. |
 | `kubeStateMetrics.customResources.nodeClaims.enabled` | bool | `false` | `nodeclaim_status_condition{nodeclaim,nodepool,type,reason}`, the shape `platform-alerts`' `groups.nodeClaims` reads: Karpenter NodeClaim conditions, 1 when True. Grants only `get`/`list`/`watch` on `nodeclaims.karpenter.sh`. Composes with the `kargo` preset; same ConfigMap mechanism, same refusal of a hand-written `customResourceState.config`. |
 | `kubeStateMetrics.customResources.cnpg.enabled` | bool | `false` | `cnpg_cluster_status_condition{namespace,cluster,phase,type,reason}`, the shape `platform-alerts`' `groups.cnpg` reads: CloudNativePG Cluster conditions (`clusters.postgresql.cnpg.io`), 1 when True, with `status.phase` as a label. Also `cnpg_cluster_instances` (`spec.instances`) and `cnpg_cluster_ready_instances` (`status.readyInstances`), same labels. Also `cnpg_backup_created_timestamp_seconds{namespace,cluster,phase}` from `backups.postgresql.cnpg.io` (`metadata.creationTimestamp`; no Backup name label, so the value is the creation time of the cluster's newest Backup in that phase), which `groups.cnpg`' `CNPGBackupFailed` and `CNPGBackupStuck` read. Grants only `get`/`list`/`watch` on `clusters.postgresql.cnpg.io` and `backups.postgresql.cnpg.io`. Composes with the other presets; same ConfigMap mechanism, same refusal of a hand-written `customResourceState.config`. |
+| `kubeStateMetrics.customResources.ack.enabled` / `.groups[]` | bool / list of API groups | `false` / `[]` | `ack_resource_condition{customresource_group,customresource_kind,namespace,name,type}`, the shape `platform-alerts`' `groups.ack.terminalCondition` reads: the `status.conditions` of every kind in each listed ACK API group (e.g. `s3.services.k8s.aws`), through kube-state-metrics' wildcard `version: "*"` / `kind: "*"` (kinds discovered from the installed CRDs), 1 when True. No `reason`/`message` label. Grants only `get`/`list`/`watch` on the listed groups (every resource in them). Refused on with `groups` empty. Composes with the other presets; same ConfigMap mechanism, same refusal of a hand-written `customResourceState.config`. |
 
 ### `kube-state-metrics` — the upstream chart
 

@@ -1,0 +1,17 @@
+# The ack group with the opt-in per-object terminal-condition alert on, at
+# its own defaults: ACKResourceTerminal and its deadman render, and the
+# counter alert's text points at it.
+groups:
+  backups:
+    enabled: false
+  writePath:
+    enabled: false
+  volumes:
+    enabled: false
+  storeLimits:
+    enabled: false
+  ack:
+    enabled: true
+    terminalCondition:
+      enabled: true
+runbookBaseUrl: https://runbooks.example.com/

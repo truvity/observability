@@ -1,0 +1,17 @@
+# The nats group with the opt-in stalled-consumer rule on, excluding one
+# batch consumer by name.
+groups:
+  backups:
+    enabled: false
+  writePath:
+    enabled: false
+  volumes:
+    enabled: false
+  storeLimits:
+    enabled: false
+  nats:
+    enabled: true
+    stalled:
+      enabled: true
+      excludeConsumers: nightly-.*
+runbookBaseUrl: https://runbooks.example.com/

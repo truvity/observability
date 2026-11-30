@@ -1,0 +1,13 @@
+# groups.eso at its defaults: the webhook rules of #512 (full outage,
+# replica degraded, absence).
+groups:
+  backups:
+    enabled: false
+  writePath:
+    enabled: false
+  volumes:
+    enabled: false
+  storeLimits:
+    enabled: false
+  eso:
+    enabled: true

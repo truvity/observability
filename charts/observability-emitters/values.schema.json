@@ -741,6 +741,20 @@
                 }
               }
             },
+            "ack": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["enabled"],
+              "description": "Off by default. `ack_resource_condition{customresource_group,customresource_kind,namespace,name,type}`, the shape `charts/platform-alerts`' `groups.ack.terminalCondition` reads: the status conditions of every kind in each listed ACK API group. Grants only get/list/watch on those groups.",
+              "properties": {
+                "enabled": { "type": "boolean" },
+                "groups": {
+                  "type": "array",
+                  "uniqueItems": true,
+                  "items": { "type": "string", "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$" }
+                }
+              }
+            },
             "cnpg": {
               "type": "object",
               "additionalProperties": false,

@@ -102,8 +102,13 @@ func TestArgoCDAlertsRenderTheirExpressions(t *testing.T) {
 func TestESOAlertsRenderTheirExpressions(t *testing.T) {
 	const c = "k8s_cluster_name"
 	want := map[string]alertRow{
-		"ESOWebhookDown":   {`max by (` + c + `, pod) (up{namespace="external-secrets", job=~"external-secrets-webhook.*"}) == 0`, "5m", "critical"},
-		"ESOWebhookAbsent": {absentGuard(`up{namespace="external-secrets", job=~"external-secrets-webhook.*"}`, ""), "5m", "critical"},
+		// Per webhook Service (`job`), not per pod: while another replica
+		// answers it serves admission, so one pod down is only a warning.
+		"ESOWebhookDown": {`max by (` + c + `, namespace, job) (up{namespace="external-secrets", job=~"external-secrets-webhook.*"}) == 0`, "5m", "critical"},
+		"ESOWebhookReplicaDown": {`(max by (` + c + `, namespace, job, pod) (up{namespace="external-secrets", job=~"external-secrets-webhook.*"}) == 0)` +
+			` and on (` + c + `, namespace, job)` +
+			` (max by (` + c + `, namespace, job) (up{namespace="external-secrets", job=~"external-secrets-webhook.*"}) == 1)`, "5m", "warning"},
+		"ESOWebhookAbsent": {absentGuard(`up{namespace="external-secrets", job=~"external-secrets-webhook.*"}`, "", "job"), "5m", "critical"},
 		"ESOExternalSecretNotReady": {`max by (` + c + `, exported_namespace, name) (` +
 			` externalsecret_status_condition{condition="Ready", status="False"} ) == 1`, "15m", "warning"},
 		"ESOSecretStoreNotReady": {`max by (` + c + `, exported_namespace, name) (` +
@@ -154,6 +159,23 @@ func TestACKAlertsRenderTheirExpressions(t *testing.T) {
 	assert.Contains(t, named["ACKControllerDown"].expr, `namespace=~"example-ack-.*"`)
 }
 
+// The per-object terminal-condition alert and its deadman are opt-in: the
+// group at its defaults renders neither, and with `terminalCondition` on they
+// read kube-state-metrics' `ack_resource_condition` per kind, namespace and
+// name (observability-emitters `kubeStateMetrics.customResources.ack`).
+func TestACKTerminalConditionIsOptIn(t *testing.T) {
+	const c = "k8s_cluster_name"
+	def := groupAlerts(t, "golden/platform-alerts/ack.yaml", "platform-alerts.ack")
+	assert.NotContains(t, def, "ACKResourceTerminal")
+	assert.NotContains(t, def, "ACKResourceConditionsAbsent")
+
+	got := groupAlerts(t, "golden/platform-alerts/ack-terminal-condition.yaml", "platform-alerts.ack")
+	assert.Equal(t, alertRow{`max by (` + c + `, customresource_group, customresource_kind, namespace, name) (` +
+		` ack_resource_condition{type="ACK.Terminal"} ) == 1`, "15m", "warning"}, got["ACKResourceTerminal"])
+	assert.Equal(t, alertRow{absentGuard(`ack_resource_condition`, ""), "30m", "warning"}, got["ACKResourceConditionsAbsent"])
+	assert.Equal(t, def["ACKTerminalReconcileErrors"].expr, got["ACKTerminalReconcileErrors"].expr)
+}
+
 func TestKargoControllerRulesAreOffUntilSwitchedOn(t *testing.T) {
 	const c = "k8s_cluster_name"
 	// The group alone, at its defaults, renders only the three it always did.
@@ -186,6 +208,7 @@ func TestPlatformComponentAlertsKeepTheSeriesClusterLabel(t *testing.T) {
 		{"platform-alerts.argocd", "ArgoCDClusterConnectionLost"},
 		{"platform-alerts.eso", "ESOExternalSecretNotReady"},
 		{"platform-alerts.eso", "ESOWebhookDown"},
+		{"platform-alerts.eso", "ESOWebhookReplicaDown"},
 		{"platform-alerts.ack", "ACKControllerDown"},
 		{"platform-alerts.ack", "ACKControllerReplicaDown"},
 		{"platform-alerts.ack", "ACKReconcileErrors"},

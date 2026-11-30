@@ -70,3 +70,24 @@ func TestNATSAlertsRenderTheirExpressions(t *testing.T) {
 	}
 	assert.Len(t, got, len(want))
 }
+
+// NATSConsumerStalled is opt-in (`stalled.enabled`): outstanding work
+// (pending + ack-pending) above `minPending` for the whole window while the
+// ack floor does not move, one alert per consumer identity however many
+// brokers report it, with excluded consumers left out of every selector.
+func TestNATSConsumerStalledIsOptIn(t *testing.T) {
+	const c = "k8s_cluster_name"
+	def := groupAlerts(t, "golden/platform-alerts/nats.yaml", "platform-alerts.nats")
+	assert.NotContains(t, def, "NATSConsumerStalled")
+
+	const sel = `{job="nats/nats", consumer_name!~"nightly-.*"}`
+	const id = c + `, account, stream_name, consumer_name`
+	got := groupAlerts(t, "golden/platform-alerts/nats-stalled.yaml", "platform-alerts.nats")
+	assert.Equal(t, alertRow{`( max by (` + id + `) (` +
+		` min_over_time(nats_consumer_num_pending` + sel + `[30m]) +` +
+		` min_over_time(nats_consumer_num_ack_pending` + sel + `[30m]) ) > 100 )` +
+		` and on (` + id + `)` +
+		` ( max by (` + id + `) ( delta(nats_consumer_ack_floor_consumer_seq` + sel + `[30m]) ) <= 0 )`, "15m", "warning"},
+		got["NATSConsumerStalled"])
+	assert.Equal(t, def["NATSConsumerBacklogGrowing"], got["NATSConsumerBacklogGrowing"])
+}

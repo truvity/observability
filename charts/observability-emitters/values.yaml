@@ -923,6 +923,25 @@ kubeStateMetrics:
     # mechanism as `kargo` above (ConfigMap + ClusterRole of this chart's own).
     cnpg:
       enabled: false
+    # -- AWS Controllers for Kubernetes resources: every kind of every API
+    # group listed in `groups` (kube-state-metrics' wildcard `version: "*"`,
+    # `kind: "*"`, resolved from the installed CRDs), as one metric,
+    # `ack_resource_condition{customresource_group,customresource_kind,
+    # namespace,name,type}` (a Gauge over `status.conditions[]`: 1 when the
+    # condition is True, 0 when False or Unknown), `metricNamePrefix: ""` —
+    # the shape `charts/platform-alerts`' `groups.ack.terminalCondition`
+    # reads for `ACK.Terminal`. No `reason` or `message` label (free text).
+    # One series per condition on each object (typically ACK.ResourceSynced,
+    # plus ACK.Terminal / ACK.Recoverable while they apply). Off by default;
+    # turning it on grants ONLY get/list/watch on the listed API groups
+    # (every resource in them, since the kinds are discovered). Same
+    # mechanism as `kargo` above (ConfigMap + ClusterRole of this chart's
+    # own). Refused on with `groups` empty.
+    ack:
+      enabled: false
+      # -- The controllers' API groups, one per installed controller, e.g.
+      # `s3.services.k8s.aws`, `iam.services.k8s.aws`.
+      groups: []
 
 ###############################################################################
 # node-exporter: the node's own hardware and kernel metrics, as upstream's

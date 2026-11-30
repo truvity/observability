@@ -1,0 +1,50 @@
+# expect: `kubeStateMetrics.customResources.ack.enabled` is true but `groups` is empty
+# The ack preset with no API group would watch nothing: ack_resource_condition
+# would never exist and groups.ack.terminalCondition would only fire its deadman.
+
+tenancy:
+  cluster: example-cluster
+  environment: development
+
+writeCredentials:
+  secretName: example-write-token
+
+metrics:
+  destinations:
+    - name: primary
+      url: https://metrics.example/api/v1/write
+
+otlp:
+  destinations:
+    metrics:
+      - name: primary
+        url: https://metrics.example
+    logs:
+      - name: primary
+        url: https://logs.example
+    traces:
+      - name: primary
+        url: https://traces.example
+
+victoria-logs-collector:
+  extraVolumes:
+    - name: write-token
+      secret:
+        secretName: example-write-token
+  extraVolumeMounts:
+    - name: write-token
+      mountPath: /etc/observability-write-token
+      readOnly: true
+  remoteWrite:
+    - url: https://logs.example
+      bearerTokenFile: /etc/observability-write-token/token
+      maxDiskUsagePerURL: 5GB
+  collector:
+    extraFields: '{"k8s.cluster.name":"example-cluster","deployment.environment.name":"development"}'
+
+kubeStateMetrics:
+  enabled: true
+  customResources:
+    ack:
+      enabled: true
+      groups: []
