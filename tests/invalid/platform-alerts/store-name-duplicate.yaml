@@ -1,0 +1,9 @@
+# expect: two `stores` entries are named "metrics"
+# Two stores under one `store` label page as one store.
+stores:
+  - name: metrics
+    rowsMetric: example_rows_inserted_total
+    selector: 'job="example-a"'
+  - name: metrics
+    rowsMetric: example_rows_inserted_total
+    selector: 'job="example-b"'

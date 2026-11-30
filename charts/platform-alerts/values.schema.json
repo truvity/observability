@@ -154,7 +154,17 @@
           "rowsMetric": {
             "type": "string",
             "minLength": 1,
-            "description": "The counter the write-path deadman watches."
+            "pattern": "^[a-zA-Z_:][a-zA-Z0-9_:]*$",
+            "description": "The counter the write-path deadman watches: a bare metric name. The labels that pick this store's series go in `selector`."
+          },
+          "selector": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Label matchers, without braces, that pick THIS store's own series of `rowsMetric` (for example `job=\"vmsingle-metrics\"`). Required for a store the write-path deadman watches; at least one matcher must narrow (an equality with a value, or a regular expression other than .* / .+) on a label other than __name__ and the cluster label."
+          },
+          "writePath": {
+            "type": "boolean",
+            "description": "false: the write-path deadman does not watch this store (one that can legitimately receive no rows, such as a quiet trace or log store). Default: watched."
           },
           "freeSpaceMetric": {
             "type": "string",

@@ -1,0 +1,212 @@
+# WritePathDead per store (#511), against the rules rendered from values.yaml.
+# Stores `a` and `b` share one counter and differ only by `selector`.
+rule_files: [rules.yaml]
+evaluation_interval: 1m
+tests:
+  - name: '#511 reproducer: a stopped store pages while a peer keeps ingesting (other cluster)'
+    interval: 1m
+    input_series:
+      - series: 'example_rows_inserted_total{job="example-store-a", k8s_cluster_name="a"}'
+        values: '100x30'
+      - series: 'example_rows_inserted_total{job="example-store-b", k8s_cluster_name="b"}'
+        values: '100+100x30'
+    alert_rule_test:
+      - eval_time: 20m
+        groupname: platform-alerts.write-path
+        alertname: WritePathDead
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              store: a
+              k8s_cluster_name: a
+            exp_annotations:
+              summary: No rows written to the a store for 10m
+              description: 'example_rows_inserted_total{job="example-store-a"} has not advanced in 10m on cluster a. The store may be read-only, out of disk, or gone; reads can keep working throughout, so nothing else will report this.'
+
+  - name: 'a stopped store pages while a peer keeps ingesting in the same cluster'
+    interval: 1m
+    input_series:
+      - series: 'example_rows_inserted_total{job="example-store-a", k8s_cluster_name="k"}'
+        values: '100x30'
+      - series: 'example_rows_inserted_total{job="example-store-b", k8s_cluster_name="k"}'
+        values: '100+100x30'
+    alert_rule_test:
+      - eval_time: 20m
+        groupname: platform-alerts.write-path
+        alertname: WritePathDead
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              store: a
+              k8s_cluster_name: k
+            exp_annotations:
+              summary: No rows written to the a store for 10m
+              description: 'example_rows_inserted_total{job="example-store-a"} has not advanced in 10m on cluster k. The store may be read-only, out of disk, or gone; reads can keep working throughout, so nothing else will report this.'
+
+  - name: '#511 second shape: a store whose counter disappears pages while a peer remains'
+    interval: 1m
+    input_series:
+      - series: 'example_rows_inserted_total{job="example-store-a", k8s_cluster_name="a"}'
+        values: '100+100x5 stale'
+      - series: 'example_rows_inserted_total{job="example-store-b", k8s_cluster_name="b"}'
+        values: '100+100x40'
+    alert_rule_test:
+      - eval_time: 25m
+        groupname: platform-alerts.write-path
+        alertname: WritePathDead
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              store: a
+              k8s_cluster_name: a
+            exp_annotations:
+              summary: No rows written to the a store for 10m
+              description: 'example_rows_inserted_total{job="example-store-a"} has not advanced in 10m on cluster a. The store may be read-only, out of disk, or gone; reads can keep working throughout, so nothing else will report this.'
+
+  - name: 'two healthy stores stay quiet'
+    interval: 1m
+    input_series:
+      - series: 'example_rows_inserted_total{job="example-store-a", k8s_cluster_name="a"}'
+        values: '100+100x30'
+      - series: 'example_rows_inserted_total{job="example-store-b", k8s_cluster_name="b"}'
+        values: '100+100x30'
+    alert_rule_test:
+      - eval_time: 25m
+        groupname: platform-alerts.write-path
+        alertname: WritePathDead
+        exp_alerts: []
+
+  - name: 'a counter reset (store restart) does not page'
+    interval: 1m
+    input_series:
+      - series: 'example_rows_inserted_total{job="example-store-a", k8s_cluster_name="a"}'
+        values: '100+100x10 0+100x20'
+      - series: 'example_rows_inserted_total{job="example-store-b", k8s_cluster_name="b"}'
+        values: '100+100x30'
+    alert_rule_test:
+      - eval_time: 25m
+        groupname: platform-alerts.write-path
+        alertname: WritePathDead
+        exp_alerts: []
+
+  - name: 'a restart under a new instance label does not page'
+    interval: 1m
+    input_series:
+      - series: 'example_rows_inserted_total{job="example-store-a", k8s_cluster_name="a", instance="old"}'
+        values: '100+100x10 stale'
+      - series: 'example_rows_inserted_total{job="example-store-a", k8s_cluster_name="a", instance="new"}'
+        values: '_x10 0+100x20'
+      - series: 'example_rows_inserted_total{job="example-store-b", k8s_cluster_name="b"}'
+        values: '100+100x30'
+    alert_rule_test:
+      - eval_time: 25m
+        groupname: platform-alerts.write-path
+        alertname: WritePathDead
+        exp_alerts: []
+
+  - name: 'one store in two clusters: only the cluster that stopped pages'
+    interval: 1m
+    input_series:
+      - series: 'example_rows_inserted_total{job="example-store-a", k8s_cluster_name="x"}'
+        values: '100+100x30'
+      - series: 'example_rows_inserted_total{job="example-store-a", k8s_cluster_name="y"}'
+        values: '100x30'
+      - series: 'example_rows_inserted_total{job="example-store-b", k8s_cluster_name="x"}'
+        values: '100+100x30'
+    alert_rule_test:
+      - eval_time: 20m
+        groupname: platform-alerts.write-path
+        alertname: WritePathDead
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              store: a
+              k8s_cluster_name: y
+            exp_annotations:
+              summary: No rows written to the a store for 10m
+              description: 'example_rows_inserted_total{job="example-store-a"} has not advanced in 10m on cluster y. The store may be read-only, out of disk, or gone; reads can keep working throughout, so nothing else will report this.'
+
+  - name: 'a store with no cluster label that stops pages, with no cluster label'
+    interval: 1m
+    input_series:
+      - series: 'example_rows_inserted_total{job="example-store-a"}'
+        values: '100x30'
+      - series: 'example_rows_inserted_total{job="example-store-b", k8s_cluster_name="b"}'
+        values: '100+100x30'
+    alert_rule_test:
+      - eval_time: 20m
+        groupname: platform-alerts.write-path
+        alertname: WritePathDead
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              store: a
+            exp_annotations:
+              summary: No rows written to the a store for 10m
+              description: 'example_rows_inserted_total{job="example-store-a"} has not advanced in 10m. The store may be read-only, out of disk, or gone; reads can keep working throughout, so nothing else will report this.'
+
+  - name: 'a store that never reported pages through the whole-store absent()'
+    interval: 1m
+    input_series:
+      - series: 'example_rows_inserted_total{job="example-store-b", k8s_cluster_name="b"}'
+        values: '100+100x30'
+    alert_rule_test:
+      - eval_time: 15m
+        groupname: platform-alerts.write-path
+        alertname: WritePathDead
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              store: a
+              job: example-store-a
+            exp_annotations:
+              summary: No rows written to the a store for 10m
+              description: 'example_rows_inserted_total{job="example-store-a"} has not advanced in 10m. The store may be read-only, out of disk, or gone; reads can keep working throughout, so nothing else will report this.'
+
+  - name: 'an idle store with writePath: false never pages'
+    interval: 1m
+    input_series:
+      - series: 'example_rows_inserted_total{job="example-store-idle", k8s_cluster_name="a"}'
+        values: '100x40'
+      - series: 'example_rows_inserted_total{job="example-store-a", k8s_cluster_name="a"}'
+        values: '100+100x40'
+      - series: 'example_rows_inserted_total{job="example-store-b", k8s_cluster_name="b"}'
+        values: '100+100x40'
+    alert_rule_test:
+      - eval_time: 30m
+        groupname: platform-alerts.write-path
+        alertname: WritePathDead
+        exp_alerts: []
+
+  - name: 'a store that stops at 10m is not paged before the rate window and `for` have passed'
+    interval: 1m
+    input_series:
+      - series: 'example_rows_inserted_total{job="example-store-a", k8s_cluster_name="a"}'
+        values: '100+100x10 1100x30'
+      - series: 'example_rows_inserted_total{job="example-store-b", k8s_cluster_name="b"}'
+        values: '100+100x40'
+    alert_rule_test:
+      - eval_time: 20m
+        groupname: platform-alerts.write-path
+        alertname: WritePathDead
+        exp_alerts: []
+
+  - name: 'a store that stops at 10m pages once the rate window and `for` have passed'
+    interval: 1m
+    input_series:
+      - series: 'example_rows_inserted_total{job="example-store-a", k8s_cluster_name="a"}'
+        values: '100+100x10 1100x30'
+      - series: 'example_rows_inserted_total{job="example-store-b", k8s_cluster_name="b"}'
+        values: '100+100x40'
+    alert_rule_test:
+      - eval_time: 27m
+        groupname: platform-alerts.write-path
+        alertname: WritePathDead
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              store: a
+              k8s_cluster_name: a
+            exp_annotations:
+              summary: No rows written to the a store for 10m
+              description: 'example_rows_inserted_total{job="example-store-a"} has not advanced in 10m on cluster a. The store may be read-only, out of disk, or gone; reads can keep working throughout, so nothing else will report this.'

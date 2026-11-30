@@ -1,0 +1,37 @@
+# The absent guard (#514) past the lookback (1h here).
+rule_files: [rules.yaml]
+evaluation_interval: 1m
+tests:
+  - name: 'everything gone for longer than the lookback: the whole-store absent() takes over'
+    interval: 1m
+    input_series:
+      - series: 'up{namespace="external-secrets", job="external-secrets", k8s_cluster_name="a"}'
+        values: '1x10 stale'
+    alert_rule_test:
+      - eval_time: 2h
+        groupname: platform-alerts.eso
+        alertname: ESOMetricsAbsent
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: external-secrets
+            exp_annotations:
+              summary: 'No External Secrets target has been scraped for 15m'
+              description: 'up{namespace="external-secrets"} has not been seen in 15m, so none of the External Secrets rules can fire. Check that the operator chart''s `serviceMonitor.enabled` is on and the pods are running.'
+
+  - name: 'an unlabelled source gone for longer than the lookback: the whole-store absent() takes over'
+    interval: 1m
+    input_series:
+      - series: 'up{namespace="external-secrets", job="external-secrets"}'
+        values: '1x10 stale'
+    alert_rule_test:
+      - eval_time: 2h
+        groupname: platform-alerts.eso
+        alertname: ESOMetricsAbsent
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: external-secrets
+            exp_annotations:
+              summary: 'No External Secrets target has been scraped for 15m'
+              description: 'up{namespace="external-secrets"} has not been seen in 15m, so none of the External Secrets rules can fire. Check that the operator chart''s `serviceMonitor.enabled` is on and the pods are running.'

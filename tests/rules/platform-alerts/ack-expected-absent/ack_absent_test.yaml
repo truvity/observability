@@ -1,0 +1,78 @@
+# ACKControllerAbsent with expectedNamespaces: the per-namespace absent guard (#514).
+rule_files: [rules.yaml]
+evaluation_interval: 1m
+tests:
+  - name: 'unlabelled source: one controller disappears, the other keeps reporting: the missing one alerts'
+    interval: 1m
+    input_series:
+      - series: 'up{namespace="example-ack-one", job="example-ack-one/controller"}'
+        values: '1x5 stale _x30'
+      - series: 'up{namespace="example-ack-two", job="example-ack-two/controller"}'
+        values: '1x40'
+    alert_rule_test:
+      - eval_time: 25m
+        groupname: platform-alerts.ack
+        alertname: ACKControllerAbsent
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              namespace: example-ack-one
+            exp_annotations:
+              summary: 'An ACK controller has not been scraped for 10m'
+              description: 'No `up` series has been seen for an ACK controller in 10m: its Deployment is gone, its pod is not scheduled, or the PodMonitor is no longer applied. AWS resources it owns are not being reconciled.'
+
+  - name: 'labelled: one cluster loses a controller: that cluster and namespace alert'
+    interval: 1m
+    input_series:
+      - series: 'up{namespace="example-ack-one", job="example-ack-one/controller", k8s_cluster_name="a"}'
+        values: '1x5 stale _x30'
+      - series: 'up{namespace="example-ack-two", job="example-ack-two/controller", k8s_cluster_name="a"}'
+        values: '1x40'
+      - series: 'up{namespace="example-ack-one", job="example-ack-one/controller", k8s_cluster_name="b"}'
+        values: '1x40'
+      - series: 'up{namespace="example-ack-two", job="example-ack-two/controller", k8s_cluster_name="b"}'
+        values: '1x40'
+    alert_rule_test:
+      - eval_time: 25m
+        groupname: platform-alerts.ack
+        alertname: ACKControllerAbsent
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              namespace: example-ack-one
+              k8s_cluster_name: a
+            exp_annotations:
+              summary: 'An ACK controller has not been scraped for 10m on cluster a'
+              description: 'No `up` series has been seen for an ACK controller in 10m on cluster a: its Deployment is gone, its pod is not scheduled, or the PodMonitor is no longer applied. AWS resources it owns are not being reconciled.'
+
+  - name: 'migration: unlabelled tail with the labelled controllers current stays quiet'
+    interval: 1m
+    input_series:
+      - series: 'up{namespace="example-ack-one", job="example-ack-one/controller"}'
+        values: '1x10 stale _x30'
+      - series: 'up{namespace="example-ack-two", job="example-ack-two/controller"}'
+        values: '1x10 stale _x30'
+      - series: 'up{namespace="example-ack-one", job="example-ack-one/controller", k8s_cluster_name="a"}'
+        values: '_x10 1x30'
+      - series: 'up{namespace="example-ack-two", job="example-ack-two/controller", k8s_cluster_name="a"}'
+        values: '_x10 1x30'
+    alert_rule_test:
+      - eval_time: 35m
+        groupname: platform-alerts.ack
+        alertname: ACKControllerAbsent
+        exp_alerts: []
+
+  - name: 'all controllers reporting stays quiet'
+    interval: 1m
+    input_series:
+      - series: 'up{namespace="example-ack-one", job="example-ack-one/controller"}'
+        values: '1x40'
+      - series: 'up{namespace="example-ack-two", job="example-ack-two/controller", k8s_cluster_name="a"}'
+        values: '1x40'
+      - series: 'up{namespace="example-ack-one", job="example-ack-one/controller", k8s_cluster_name="a"}'
+        values: '1x40'
+    alert_rule_test:
+      - eval_time: 30m
+        groupname: platform-alerts.ack
+        alertname: ACKControllerAbsent
+        exp_alerts: []

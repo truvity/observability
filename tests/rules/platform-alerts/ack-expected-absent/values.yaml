@@ -1,0 +1,10 @@
+# ACKControllerAbsent with `expectedNamespaces`: the per-namespace form of the
+# absent guard, which had the same unlabelled-history flaw as #514.
+groups:
+  writePath:
+    enabled: false
+  storeLimits:
+    enabled: false
+  ack:
+    enabled: true
+    expectedNamespaces: [example-ack-one, example-ack-two]

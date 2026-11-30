@@ -28,10 +28,66 @@ is the keys of those entries, in key order.
 {{- fail (printf "platform-alerts: groups %s watch the stores' own counters, but `stores` is empty. Name the counters your stores export (see values.yaml); a guessed metric name is how a rule silently never fires." $storeGroups) -}}
 {{- end -}}
 
-{{- if .Values.groups.writePath.enabled -}}
+{{- /*
+Store identity. `name` is the `store` label of every store alert, so two
+entries with one name are two rules the on-call cannot tell apart.
+*/ -}}
+{{- $storeNames := dict -}}
 {{- range .Values.stores -}}
+{{- if hasKey $storeNames .name -}}
+{{- fail (printf "platform-alerts: two `stores` entries are named %q. `name` is the `store` label on every store alert, so the two would page as one store; give each store process its own name." .name) -}}
+{{- end -}}
+{{- $_ := set $storeNames .name true -}}
+{{- end -}}
+
+{{- /*
+The write-path deadman watches every store that does not opt out with
+`writePath: false`. Each one must name its rows counter AND a `selector`
+that picks that store's own series of it: the deadman sums the counter, and
+a sum over every series of the name lets one store that is still writing
+hide another that has stopped (several stores, and other components such as
+a log collector, export counters under the same name). The selector is
+label matchers, `label="value"` / `=~` / `!=` / `!~` separated by commas,
+without braces, and at least one of them must actually narrow: an equality
+with a non-empty value or a regular expression that is not `.*` / `.+`, on a
+label other than `__name__` and the cluster label. Two entries with the same
+counter and selector would watch one store twice.
+*/ -}}
+{{- if .Values.groups.writePath.enabled -}}
+{{- $m := `[a-zA-Z_][a-zA-Z0-9_]*\s*(=~|!~|!=|=)\s*"(?:[^"\\]|\\.)*"` -}}
+{{- $watched := dict -}}
+{{- range .Values.stores -}}
+{{- $st := . -}}
+{{- if ne (toString .writePath) "false" -}}
 {{- if not .rowsMetric -}}
-{{- fail (printf "platform-alerts: store %q has no `rowsMetric`, so the write-path deadman cannot watch it. Every store the deadman covers must name its rows counter." .name) -}}
+{{- fail (printf "platform-alerts: store %q has no `rowsMetric`, so the write-path deadman cannot watch it. Every store the deadman covers must name its rows counter, or opt out with `writePath: false` (an idle store, see values.yaml)." .name) -}}
+{{- end -}}
+{{- if not .selector -}}
+{{- fail (printf "platform-alerts: store %q has no `selector`, so the write-path deadman would sum every %s series in the datasource and a store that is still writing would hide this one stopping. Name the labels that pick this store's own series, e.g. `selector: 'job=\"<its scrape job>\"'`." .name .rowsMetric) -}}
+{{- end -}}
+{{- if not (regexMatch (printf `^\s*%s(\s*,\s*%s)*\s*$` $m $m) .selector) -}}
+{{- fail (printf "platform-alerts: store %q has the `selector` %q, which is not a list of label matchers (label=\"value\", =~, != or !~, separated by commas, no braces)." .name .selector) -}}
+{{- end -}}
+{{- $narrows := false -}}
+{{- range $one := regexFindAll $m .selector -1 -}}
+{{- $label := regexFind `^[a-zA-Z_][a-zA-Z0-9_]*` $one -}}
+{{- $op := regexFind `(=~|!~|!=|=)` $one -}}
+{{- $val := trimSuffix "\"" (trimPrefix "\"" (regexFind `"(?:[^"\\]|\\.)*"$` $one)) -}}
+{{- if eq $label "__name__" -}}
+{{- fail (printf "platform-alerts: store %q has a `selector` that matches on __name__; the metric is `rowsMetric`, the selector picks the store." $st.name) -}}
+{{- end -}}
+{{- if and (ne $label $.Values.clusterLabel) (or (and (eq $op "=") (ne $val "")) (and (eq $op "=~") (not (has $val (list "" ".*" ".+" ".*?" ".+?"))))) -}}
+{{- $narrows = true -}}
+{{- end -}}
+{{- end -}}
+{{- if not $narrows -}}
+{{- fail (printf "platform-alerts: store %q has the `selector` %q, which does not narrow to one store: it needs at least one `label=\"value\"` (non-empty) or `label=~\"regex\"` (not .* or .+) on a label other than __name__ and the cluster label. Otherwise every store's %s is summed and a healthy one hides a dead one." .name .selector .rowsMetric) -}}
+{{- end -}}
+{{- $key := printf "%s{%s}" .rowsMetric (nospace .selector) -}}
+{{- if hasKey $watched $key -}}
+{{- fail (printf "platform-alerts: stores %q and %q watch the same series (%s). One store's series under two names is two alerts for one outage, and one of them is not the store it says; give each entry its own selector." (get $watched $key) .name $key) -}}
+{{- end -}}
+{{- $_ := set $watched $key .name -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
@@ -237,12 +293,17 @@ spec:
               later run succeeds.
             {{- with (include "platform-alerts.runbook" (dict "root" $ "alert" "BackupJobFailed")) }}{{ . | nindent 12 }}{{- end }}
     {{- end }}
-    {{- if .Values.groups.writePath.enabled }}
+    {{- $writeStores := list }}
+    {{- range $store := .Values.stores }}
+    {{- if ne (toString $store.writePath) "false" }}{{ $writeStores = append $writeStores $store }}{{ end }}
+    {{- end }}
+    {{- if and .Values.groups.writePath.enabled $writeStores }}
     {{- $g := .Values.groups.writePath }}
     - name: platform-alerts.write-path
       interval: {{ .Values.interval }}
       rules:
-        {{- range $store := .Values.stores }}
+        {{- range $store := $writeStores }}
+        {{- $sel := printf "%s{%s}" $store.rowsMetric $store.selector }}
         # The write-path deadman for {{ $store.name }}.
         #
         # An alert on a store's read-only FLAG cannot fire in its own
@@ -250,20 +311,41 @@ spec:
         # refusing writes. Reads keep working when writes do not, so
         # watching the rows counter stop is the only rule that sees it.
         #
+        # Scoped to this store's own series by `selector`: an unscoped sum
+        # over every series of the counter lets a store (or a collector
+        # exporting the same name) that is still writing hide this one
+        # stopping.
+        {{- if $.Values.clusterLabel }}
+        #
+        # Per cluster: the rate side fires for a cluster whose store
+        # series are there and flat; the absent guard (see `*Absent`)
+        # fires for a cluster whose store series went away, and for no
+        # store series at all. The alert keeps the series' own cluster
+        # label.
+        - alert: WritePathDead
+          expr: >-
+            (sum by ({{ $.Values.clusterLabel }}) (rate({{ $sel }}[{{ $g.window }}])) == 0) or {{ include "platform-alerts.absentGuard" (dict "root" $ "sel" $sel) }}
+          for: {{ $g.for }}
+          labels:
+            {{- include "platform-alerts.labels" (dict "root" $ "severity" $g.severity "omit" $.Values.clusterLabel) | nindent 12 }}
+            store: {{ $store.name | quote }}
+        {{- else }}
+        #
         # `or vector(0)` makes the rule fire for both shapes of the
         # failure: the counter stops moving, and the counter disappears
         # because the store is gone.
         - alert: WritePathDead
           expr: >-
-            (sum(rate({{ $store.rowsMetric }}[{{ $g.window }}])) or vector(0)) == 0
+            (sum(rate({{ $sel }}[{{ $g.window }}])) or vector(0)) == 0
           for: {{ $g.for }}
           labels:
             {{- include "platform-alerts.labels" (dict "root" $ "severity" $g.severity) | nindent 12 }}
             store: {{ $store.name | quote }}
+        {{- end }}
           annotations:
             summary: "No rows written to the {{ $store.name }} store for {{ $g.for }}"
             description: >-
-              {{ $store.rowsMetric }} has not advanced in {{ $g.for }}. The store may be
+              {{ $store.rowsMetric }}{{ "{" }}{{ $store.selector }}{{ "}" }} has not advanced in {{ $g.for }}{{ include "platform-alerts.onCluster" $ }}. The store may be
               read-only, out of disk, or gone; reads can keep working throughout, so
               nothing else will report this.
             {{- with (include "platform-alerts.runbook" (dict "root" $ "alert" "WritePathDead")) }}{{ . | nindent 12 }}{{- end }}
@@ -1790,6 +1872,9 @@ spec:
         # the same controller running on another. A listed namespace that
         # nothing reports at all, and that no cluster reported within the
         # lookback, still fires on its own (the whole-store `absent()`).
+        # A source with no cluster label (the middle line) fires per missing
+        # namespace with no cluster label, unless labelled history exists,
+        # which the first line answers for (see platform-alerts.absentGuard).
         - alert: ACKControllerAbsent
           expr: >-
             {{- $union := join "|" $g.expectedNamespaces }}
@@ -1798,7 +1883,9 @@ spec:
             or
             {{- end }}
             {{- if $.Values.clusterLabel }}
-            (label_replace(group by ({{ $.Values.clusterLabel }}) (max_over_time(up{namespace=~"{{ $union }}", {{ $.Values.clusterLabel }}!=""}[{{ $.Values.absentLookback }}])), "namespace", "{{ $n }}", "", "") unless group by ({{ $.Values.clusterLabel }}, namespace) (up{namespace="{{ $n }}", {{ $.Values.clusterLabel }}!=""})) or (absent(up{namespace="{{ $n }}"}) unless on() group(max_over_time(up{namespace=~"{{ $union }}"}[{{ $.Values.absentLookback }}])))
+            {{- $cl := $.Values.clusterLabel }}
+            {{- $lb := $.Values.absentLookback }}
+            (label_replace(group by ({{ $cl }}) (max_over_time(up{namespace=~"{{ $union }}", {{ $cl }}!=""}[{{ $lb }}])), "namespace", "{{ $n }}", "", "") unless group by ({{ $cl }}, namespace) (up{namespace="{{ $n }}", {{ $cl }}!=""})) or ((label_replace(group by ({{ $cl }}) (max_over_time(up{namespace=~"{{ $union }}", {{ $cl }}=""}[{{ $lb }}])), "namespace", "{{ $n }}", "", "") unless ignoring ({{ $cl }}) label_replace(group by ({{ $cl }}) (max_over_time(up{namespace=~"{{ $union }}", {{ $cl }}!=""}[{{ $lb }}])), "namespace", "{{ $n }}", "", "")) unless ignoring ({{ $cl }}) group by ({{ $cl }}, namespace) (up{namespace="{{ $n }}"})) or (absent(up{namespace="{{ $n }}"}) unless on() group(max_over_time(up{namespace=~"{{ $union }}"}[{{ $lb }}])))
             {{- else }}
             absent(up{namespace="{{ $n }}"})
             {{- end }}

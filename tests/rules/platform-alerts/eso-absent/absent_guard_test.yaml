@@ -1,0 +1,159 @@
+# The absent guard (#514) through ESOMetricsAbsent, default 1d lookback.
+rule_files: [rules.yaml]
+evaluation_interval: 1m
+tests:
+  - name: '#514 reproducer: an unlabelled source that disappears is detected (was silent for the whole 1d lookback)'
+    interval: 1m
+    input_series:
+      - series: 'up{namespace="external-secrets", job="external-secrets"}'
+        values: '1x5 stale _x25'
+    alert_rule_test:
+      - eval_time: 25m
+        groupname: platform-alerts.eso
+        alertname: ESOMetricsAbsent
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: 'No External Secrets target has been scraped for 15m'
+              description: 'up{namespace="external-secrets"} has not been seen in 15m, so none of the External Secrets rules can fire. Check that the operator chart''s `serviceMonitor.enabled` is on and the pods are running.'
+
+  - name: 'an unlabelled source that is still reporting stays quiet'
+    interval: 1m
+    input_series:
+      - series: 'up{namespace="external-secrets", job="external-secrets"}'
+        values: '1x40'
+    alert_rule_test:
+      - eval_time: 30m
+        groupname: platform-alerts.eso
+        alertname: ESOMetricsAbsent
+        exp_alerts: []
+
+  - name: 'a labelled source that disappears keeps its cluster identity'
+    interval: 1m
+    input_series:
+      - series: 'up{namespace="external-secrets", job="external-secrets", k8s_cluster_name="a"}'
+        values: '1x5 stale _x25'
+    alert_rule_test:
+      - eval_time: 25m
+        groupname: platform-alerts.eso
+        alertname: ESOMetricsAbsent
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              k8s_cluster_name: a
+            exp_annotations:
+              summary: 'No External Secrets target has been scraped for 15m on cluster a'
+              description: 'up{namespace="external-secrets"} has not been seen in 15m on cluster a, so none of the External Secrets rules can fire. Check that the operator chart''s `serviceMonitor.enabled` is on and the pods are running.'
+
+  - name: 'one cluster disappears while another remains: only the missing cluster alerts'
+    interval: 1m
+    input_series:
+      - series: 'up{namespace="external-secrets", job="external-secrets", k8s_cluster_name="a"}'
+        values: '1x5 stale _x30'
+      - series: 'up{namespace="external-secrets", job="external-secrets", k8s_cluster_name="b"}'
+        values: '1x40'
+    alert_rule_test:
+      - eval_time: 25m
+        groupname: platform-alerts.eso
+        alertname: ESOMetricsAbsent
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              k8s_cluster_name: a
+            exp_annotations:
+              summary: 'No External Secrets target has been scraped for 15m on cluster a'
+              description: 'up{namespace="external-secrets"} has not been seen in 15m on cluster a, so none of the External Secrets rules can fire. Check that the operator chart''s `serviceMonitor.enabled` is on and the pods are running.'
+
+  - name: 'every cluster gone within the lookback: one alert per cluster, no whole-store duplicate'
+    interval: 1m
+    input_series:
+      - series: 'up{namespace="external-secrets", job="external-secrets", k8s_cluster_name="a"}'
+        values: '1x5 stale _x30'
+      - series: 'up{namespace="external-secrets", job="external-secrets", k8s_cluster_name="b"}'
+        values: '1x5 stale _x30'
+    alert_rule_test:
+      - eval_time: 25m
+        groupname: platform-alerts.eso
+        alertname: ESOMetricsAbsent
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              k8s_cluster_name: a
+            exp_annotations:
+              summary: 'No External Secrets target has been scraped for 15m on cluster a'
+              description: 'up{namespace="external-secrets"} has not been seen in 15m on cluster a, so none of the External Secrets rules can fire. Check that the operator chart''s `serviceMonitor.enabled` is on and the pods are running.'
+          - exp_labels:
+              severity: warning
+              k8s_cluster_name: b
+            exp_annotations:
+              summary: 'No External Secrets target has been scraped for 15m on cluster b'
+              description: 'up{namespace="external-secrets"} has not been seen in 15m on cluster b, so none of the External Secrets rules can fire. Check that the operator chart''s `serviceMonitor.enabled` is on and the pods are running.'
+
+  - name: 'a source that never existed alerts through the whole-store absent()'
+    interval: 1m
+    input_series:
+      - series: 'up{namespace="other", job="something-else", k8s_cluster_name="a"}'
+        values: '1x40'
+    alert_rule_test:
+      - eval_time: 20m
+        groupname: platform-alerts.eso
+        alertname: ESOMetricsAbsent
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: external-secrets
+            exp_annotations:
+              summary: 'No External Secrets target has been scraped for 15m'
+              description: 'up{namespace="external-secrets"} has not been seen in 15m, so none of the External Secrets rules can fire. Check that the operator chart''s `serviceMonitor.enabled` is on and the pods are running.'
+
+  - name: 'migration: the unlabelled tail of a relabelled source does not alert while the labelled series is current'
+    interval: 1m
+    input_series:
+      - series: 'up{namespace="external-secrets", job="external-secrets"}'
+        values: '1x10 stale _x30'
+      - series: 'up{namespace="external-secrets", job="external-secrets", k8s_cluster_name="a"}'
+        values: '_x10 1x30'
+    alert_rule_test:
+      - eval_time: 35m
+        groupname: platform-alerts.eso
+        alertname: ESOMetricsAbsent
+        exp_alerts: []
+
+  - name: 'migration: once the labelled series goes too, exactly one alert, for its cluster'
+    interval: 1m
+    input_series:
+      - series: 'up{namespace="external-secrets", job="external-secrets"}'
+        values: '1x10 stale _x40'
+      - series: 'up{namespace="external-secrets", job="external-secrets", k8s_cluster_name="a"}'
+        values: '_x10 1x5 stale _x30'
+    alert_rule_test:
+      - eval_time: 40m
+        groupname: platform-alerts.eso
+        alertname: ESOMetricsAbsent
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              k8s_cluster_name: a
+            exp_annotations:
+              summary: 'No External Secrets target has been scraped for 15m on cluster a'
+              description: 'up{namespace="external-secrets"} has not been seen in 15m on cluster a, so none of the External Secrets rules can fire. Check that the operator chart''s `serviceMonitor.enabled` is on and the pods are running.'
+
+  - name: 'an unlabelled and a labelled source of different clusters both gone: the labelled cluster alerts, the unlabelled tail is covered by it'
+    interval: 1m
+    input_series:
+      - series: 'up{namespace="external-secrets", job="external-secrets"}'
+        values: '1x5 stale _x30'
+      - series: 'up{namespace="external-secrets", job="external-secrets", k8s_cluster_name="b"}'
+        values: '1x5 stale _x30'
+    alert_rule_test:
+      - eval_time: 25m
+        groupname: platform-alerts.eso
+        alertname: ESOMetricsAbsent
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              k8s_cluster_name: b
+            exp_annotations:
+              summary: 'No External Secrets target has been scraped for 15m on cluster b'
+              description: 'up{namespace="external-secrets"} has not been seen in 15m on cluster b, so none of the External Secrets rules can fire. Check that the operator chart''s `serviceMonitor.enabled` is on and the pods are running.'

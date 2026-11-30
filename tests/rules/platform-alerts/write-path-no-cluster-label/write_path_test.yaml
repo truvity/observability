@@ -1,0 +1,54 @@
+# WritePathDead per store (#511) with clusterLabel: "".
+rule_files: [rules.yaml]
+evaluation_interval: 1m
+tests:
+  - name: '#511 reproducer without a cluster label: the stopped store pages while a peer ingests'
+    interval: 1m
+    input_series:
+      - series: 'example_rows_inserted_total{job="example-store-a"}'
+        values: '100x30'
+      - series: 'example_rows_inserted_total{job="example-store-b"}'
+        values: '100+100x30'
+    alert_rule_test:
+      - eval_time: 20m
+        groupname: platform-alerts.write-path
+        alertname: WritePathDead
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              store: a
+            exp_annotations:
+              summary: No rows written to the a store for 10m
+              description: 'example_rows_inserted_total{job="example-store-a"} has not advanced in 10m. The store may be read-only, out of disk, or gone; reads can keep working throughout, so nothing else will report this.'
+
+  - name: 'a store whose counter disappears pages while a peer remains'
+    interval: 1m
+    input_series:
+      - series: 'example_rows_inserted_total{job="example-store-a"}'
+        values: '100+100x5 stale'
+      - series: 'example_rows_inserted_total{job="example-store-b"}'
+        values: '100+100x40'
+    alert_rule_test:
+      - eval_time: 25m
+        groupname: platform-alerts.write-path
+        alertname: WritePathDead
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              store: a
+            exp_annotations:
+              summary: No rows written to the a store for 10m
+              description: 'example_rows_inserted_total{job="example-store-a"} has not advanced in 10m. The store may be read-only, out of disk, or gone; reads can keep working throughout, so nothing else will report this.'
+
+  - name: 'two healthy stores stay quiet, a counter reset included'
+    interval: 1m
+    input_series:
+      - series: 'example_rows_inserted_total{job="example-store-a"}'
+        values: '100+100x10 0+100x20'
+      - series: 'example_rows_inserted_total{job="example-store-b"}'
+        values: '100+100x30'
+    alert_rule_test:
+      - eval_time: 25m
+        groupname: platform-alerts.write-path
+        alertname: WritePathDead
+        exp_alerts: []

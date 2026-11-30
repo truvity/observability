@@ -109,6 +109,8 @@ Each of these fails the render, and each has a fixture under
 | Every group disabled | The release installs, reports success, and alerts on nothing. |
 | A store-watching group enabled with an empty `stores` | The deadman would watch nothing while appearing installed. |
 | A store with no `rowsMetric` | The deadman cannot see that store, but the install looks complete. |
+| A watched store with no `selector`, a selector that is not label matchers or matches on `__name__`, or one that does not narrow (no `label="value"`, no `label=~` other than `.*`/`.+`, apart from the cluster label) | The deadman sums every series of the counter, so a store still writing (or another process exporting the same name) hides the one that stopped. |
+| Two stores with one `name`, or with the same counter and selector | Two alerts the on-call cannot tell apart, or one store paged twice under two names. |
 | `minCapacityRatio` above 1 | A mounted filesystem is always somewhat smaller than its claim, so this fires on every healthy volume and is then silenced everywhere. |
 | `headroomFactor` of 1 or less | The alert arrives at the moment writes already fail, which is the event it exists to precede. |
 | A severity outside `critical`/`warning`/`info` | An alert whose severity has no branch in the routing tree fires into nowhere. |
@@ -128,11 +130,26 @@ that is refusing writes. Reads keep working when writes do not, so
 dashboards stay up and queries answer. Watching the rows counter stop is
 the only rule that can see it.
 
-The expression is `(sum(rate(<rowsMetric>[window])) or vector(0)) == 0`.
-The `or vector(0)` is load-bearing: it makes the rule fire for both shapes
-of the failure, the counter that stops advancing and the counter that
-disappears because the store is gone. Without it, a store that vanishes
-produces an empty result, and an empty result is not an alert.
+Each store names a `selector` that picks its own series of the counter.
+Summing every series of the name was the original expression, and it let a
+store still writing hide one that had stopped: several store processes, and
+other components (VictoriaLogs' collector exports `vl_rows_ingested_total`
+too), share counter names.
+
+With a `clusterLabel` the expression is
+`(sum by (<cluster>) (rate(<rowsMetric>{<selector>}[window])) == 0) or <absent guard>`:
+the first half fires for a cluster whose store series are there and flat,
+the absent guard for a cluster whose store series went away, and for no
+series at all. Both shapes of the failure are covered, per cluster. Without
+a `clusterLabel` it is `(sum(rate(<rowsMetric>{<selector>}[window])) or vector(0)) == 0`,
+where the `or vector(0)` is what makes a store that vanished fire: an empty
+result is not an alert.
+
+The deadman reads "no rows" as "dead", so it suits a store that always
+receives something (the metrics store, and a log store fed by a cluster's
+own logs). A store that can be idle sets `writePath: false`, or gets a
+heartbeat writing to it on a fixed cadence; the chart cannot tell a trace
+store from a metrics store by name, so it does not guess.
 
 ### A CronJob that stopped being scheduled
 

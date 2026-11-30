@@ -125,10 +125,12 @@ helm install platform-alerts oci://ghcr.io/truvity/charts/platform-alerts \
 stores:
   - name: metrics
     rowsMetric: vm_rows_inserted_total
+    selector: 'job=~"vmsingle-.+"'
     freeSpaceMetric: vm_free_disk_space_bytes
     freeSpaceLimitMetric: vm_free_disk_space_limit_bytes
   - name: logs
     rowsMetric: vl_rows_ingested_total
+    selector: 'job=~"(.+-)?victoria-logs-single-server"'
 
 # vmalert selects rule objects by these.
 ruleLabels:

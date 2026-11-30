@@ -1,0 +1,18 @@
+# WritePathDead per store (#511): two stores export the SAME rows counter,
+# told apart only by `selector`, as VictoriaLogs and its collector do with
+# `vl_rows_ingested_total`. A third store opts out as idle. The other
+# store-free groups stay at their defaults and see no data.
+stores:
+  - name: a
+    rowsMetric: example_rows_inserted_total
+    selector: 'job="example-store-a"'
+  - name: b
+    rowsMetric: example_rows_inserted_total
+    selector: 'job="example-store-b"'
+  - name: idle
+    rowsMetric: example_rows_inserted_total
+    selector: 'job="example-store-idle"'
+    writePath: false
+groups:
+  storeLimits:
+    enabled: false

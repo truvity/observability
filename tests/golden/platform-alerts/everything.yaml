@@ -141,12 +141,19 @@ spec:
         # refusing writes. Reads keep working when writes do not, so
         # watching the rows counter stop is the only rule that sees it.
         #
-        # `or vector(0)` makes the rule fire for both shapes of the
-        # failure: the counter stops moving, and the counter disappears
-        # because the store is gone.
+        # Scoped to this store's own series by `selector`: an unscoped sum
+        # over every series of the counter lets a store (or a collector
+        # exporting the same name) that is still writing hide this one
+        # stopping.
+        #
+        # Per cluster: the rate side fires for a cluster whose store
+        # series are there and flat; the absent guard (see `*Absent`)
+        # fires for a cluster whose store series went away, and for no
+        # store series at all. The alert keeps the series' own cluster
+        # label.
         - alert: WritePathDead
           expr: >-
-            (sum(rate(example_rows_inserted_total[10m])) or vector(0)) == 0
+            (sum by (k8s_cluster_name) (rate(example_rows_inserted_total{job="example-metrics"}[10m])) == 0) or (group by (k8s_cluster_name) (max_over_time(example_rows_inserted_total{job="example-metrics", k8s_cluster_name!=""}[1d])) unless group by (k8s_cluster_name) (example_rows_inserted_total{job="example-metrics", k8s_cluster_name!=""})) or ((group by (k8s_cluster_name) (max_over_time(example_rows_inserted_total{job="example-metrics", k8s_cluster_name=""}[1d])) unless ignoring (k8s_cluster_name) group by (k8s_cluster_name) (max_over_time(example_rows_inserted_total{job="example-metrics", k8s_cluster_name!=""}[1d]))) unless ignoring (k8s_cluster_name) group by (k8s_cluster_name) (example_rows_inserted_total{job="example-metrics"})) or (absent(example_rows_inserted_total{job="example-metrics"}) unless on() group(max_over_time(example_rows_inserted_total{job="example-metrics"}[1d])))
           for: 20m
           labels:
             env: example
@@ -156,7 +163,7 @@ spec:
           annotations:
             summary: "No rows written to the metrics store for 20m"
             description: >-
-              example_rows_inserted_total has not advanced in 20m. The store may be
+              example_rows_inserted_total{job="example-metrics"} has not advanced in 20m{{ with $labels.k8s_cluster_name }} on cluster {{ . }}{{ end }}. The store may be
               read-only, out of disk, or gone; reads can keep working throughout, so
               nothing else will report this.
             runbook_url: "https://runbooks.example.com/WritePathDead"
@@ -167,12 +174,19 @@ spec:
         # refusing writes. Reads keep working when writes do not, so
         # watching the rows counter stop is the only rule that sees it.
         #
-        # `or vector(0)` makes the rule fire for both shapes of the
-        # failure: the counter stops moving, and the counter disappears
-        # because the store is gone.
+        # Scoped to this store's own series by `selector`: an unscoped sum
+        # over every series of the counter lets a store (or a collector
+        # exporting the same name) that is still writing hide this one
+        # stopping.
+        #
+        # Per cluster: the rate side fires for a cluster whose store
+        # series are there and flat; the absent guard (see `*Absent`)
+        # fires for a cluster whose store series went away, and for no
+        # store series at all. The alert keeps the series' own cluster
+        # label.
         - alert: WritePathDead
           expr: >-
-            (sum(rate(example_log_rows_ingested_total[10m])) or vector(0)) == 0
+            (sum by (k8s_cluster_name) (rate(example_log_rows_ingested_total{job="example-logs"}[10m])) == 0) or (group by (k8s_cluster_name) (max_over_time(example_log_rows_ingested_total{job="example-logs", k8s_cluster_name!=""}[1d])) unless group by (k8s_cluster_name) (example_log_rows_ingested_total{job="example-logs", k8s_cluster_name!=""})) or ((group by (k8s_cluster_name) (max_over_time(example_log_rows_ingested_total{job="example-logs", k8s_cluster_name=""}[1d])) unless ignoring (k8s_cluster_name) group by (k8s_cluster_name) (max_over_time(example_log_rows_ingested_total{job="example-logs", k8s_cluster_name!=""}[1d]))) unless ignoring (k8s_cluster_name) group by (k8s_cluster_name) (example_log_rows_ingested_total{job="example-logs"})) or (absent(example_log_rows_ingested_total{job="example-logs"}) unless on() group(max_over_time(example_log_rows_ingested_total{job="example-logs"}[1d])))
           for: 20m
           labels:
             env: example
@@ -182,7 +196,7 @@ spec:
           annotations:
             summary: "No rows written to the logs store for 20m"
             description: >-
-              example_log_rows_ingested_total has not advanced in 20m. The store may be
+              example_log_rows_ingested_total{job="example-logs"} has not advanced in 20m{{ with $labels.k8s_cluster_name }} on cluster {{ . }}{{ end }}. The store may be
               read-only, out of disk, or gone; reads can keep working throughout, so
               nothing else will report this.
             runbook_url: "https://runbooks.example.com/WritePathDead"
@@ -309,7 +323,7 @@ spec:
         # two rules above go silent right along with it.
         - alert: KargoStateMetricsAbsent
           expr: >-
-            (group by (k8s_cluster_name) (max_over_time(kargo_stage_condition{type="Ready", k8s_cluster_name!=""}[1d])) unless group by (k8s_cluster_name) (kargo_stage_condition{type="Ready", k8s_cluster_name!=""})) or (absent(kargo_stage_condition{type="Ready"}) unless on() group(max_over_time(kargo_stage_condition{type="Ready"}[1d]))) or (group by (k8s_cluster_name) (max_over_time(kargo_promotion_phase{k8s_cluster_name!=""}[1d])) unless group by (k8s_cluster_name) (kargo_promotion_phase{k8s_cluster_name!=""})) or (absent(kargo_promotion_phase) unless on() group(max_over_time(kargo_promotion_phase[1d])))
+            (group by (k8s_cluster_name) (max_over_time(kargo_stage_condition{type="Ready", k8s_cluster_name!=""}[1d])) unless group by (k8s_cluster_name) (kargo_stage_condition{type="Ready", k8s_cluster_name!=""})) or ((group by (k8s_cluster_name) (max_over_time(kargo_stage_condition{type="Ready", k8s_cluster_name=""}[1d])) unless ignoring (k8s_cluster_name) group by (k8s_cluster_name) (max_over_time(kargo_stage_condition{type="Ready", k8s_cluster_name!=""}[1d]))) unless ignoring (k8s_cluster_name) group by (k8s_cluster_name) (kargo_stage_condition{type="Ready"})) or (absent(kargo_stage_condition{type="Ready"}) unless on() group(max_over_time(kargo_stage_condition{type="Ready"}[1d]))) or (group by (k8s_cluster_name) (max_over_time(kargo_promotion_phase{k8s_cluster_name!=""}[1d])) unless group by (k8s_cluster_name) (kargo_promotion_phase{k8s_cluster_name!=""})) or ((group by (k8s_cluster_name) (max_over_time(kargo_promotion_phase{k8s_cluster_name=""}[1d])) unless ignoring (k8s_cluster_name) group by (k8s_cluster_name) (max_over_time(kargo_promotion_phase{k8s_cluster_name!=""}[1d]))) unless ignoring (k8s_cluster_name) group by (k8s_cluster_name) (kargo_promotion_phase)) or (absent(kargo_promotion_phase) unless on() group(max_over_time(kargo_promotion_phase[1d])))
           for: 45m
           labels:
             env: example

@@ -134,12 +134,17 @@ spec:
         # refusing writes. Reads keep working when writes do not, so
         # watching the rows counter stop is the only rule that sees it.
         #
+        # Scoped to this store's own series by `selector`: an unscoped sum
+        # over every series of the counter lets a store (or a collector
+        # exporting the same name) that is still writing hide this one
+        # stopping.
+        #
         # `or vector(0)` makes the rule fire for both shapes of the
         # failure: the counter stops moving, and the counter disappears
         # because the store is gone.
         - alert: WritePathDead
           expr: >-
-            (sum(rate(example_rows_inserted_total[5m])) or vector(0)) == 0
+            (sum(rate(example_rows_inserted_total{job="example-metrics"}[5m])) or vector(0)) == 0
           for: 10m
           labels:
             severity: critical
@@ -147,7 +152,7 @@ spec:
           annotations:
             summary: "No rows written to the metrics store for 10m"
             description: >-
-              example_rows_inserted_total has not advanced in 10m. The store may be
+              example_rows_inserted_total{job="example-metrics"} has not advanced in 10m. The store may be
               read-only, out of disk, or gone; reads can keep working throughout, so
               nothing else will report this.
     - name: platform-alerts.volumes

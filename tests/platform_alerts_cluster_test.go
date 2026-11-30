@@ -58,9 +58,10 @@ func platformAlertRules(t *testing.T, golden string) map[string]string {
 // series: each entry says why. A rule not listed here has every match list
 // checked, so a new rule that adds `on (` without the label fails.
 var exempt = map[string]string{
-	// Sums one store's own rows counter across that store's processes; a
-	// per-cluster split would also break the `or vector(0)` deadman.
-	"platform-alerts.write-path / WritePathDead": "sums one store's own counter",
+	// Per cluster (`sum by (<cluster>)` of one store's own counter, picked
+	// by its `selector`), plus the absent guard with its deliberate empty
+	// on() for the whole-store fallback (see the absent guards below).
+	"platform-alerts.write-path / WritePathDead": "per-cluster sum plus an absent guard with a deliberate empty on()",
 	// Absent guards (every `*Absent` alert): per cluster by construction,
 	// each clause groups by the cluster label, and the whole-store fallback
 	// is `absent(...) unless on() group(...)`, an `on()` that is empty on

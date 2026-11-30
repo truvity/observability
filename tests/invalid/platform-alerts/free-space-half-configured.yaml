@@ -4,4 +4,5 @@
 stores:
   - name: metrics
     rowsMetric: example_rows_inserted_total
+    selector: 'job="example-metrics"'
     freeSpaceMetric: example_free_disk_space_bytes

@@ -1,0 +1,6 @@
+# expect: has no `selector`, so the write-path deadman would sum every
+# A store the deadman would read through an unscoped sum: another store still
+# writing the same counter would hide this one stopping.
+stores:
+  - name: metrics
+    rowsMetric: example_rows_inserted_total

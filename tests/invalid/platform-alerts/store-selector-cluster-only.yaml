@@ -1,0 +1,7 @@
+# expect: which does not narrow to one store
+# The cluster label alone picks every store of that cluster: the deadman is
+# per cluster already, so it does not tell one store from another.
+stores:
+  - name: metrics
+    rowsMetric: example_rows_inserted_total
+    selector: 'k8s_cluster_name="a"'
