@@ -202,6 +202,29 @@ spec:
               keeps failing and the proxy keeps removing it. Requests are being
               re-routed, so users may see nothing; find the failing backend pod.
             runbook_url: "https://runbooks.example.com/EnvoyOutlierEjections"
+        # An Envoy proxy container that died with a non-zero exit code (139
+        # is SIGSEGV) and restarted within `window`. A proxy crash is one
+        # restart, so the restart-rate alerts never see it, and the
+        # Deployment's other replicas carry the traffic meanwhile. A crash is
+        # still an Envoy defect, typically on a configuration push, and the
+        # next one may take every replica at once. The exit code stays on the
+        # pod for its lifetime, so it is only read together with a restart
+        # inside the window.
+        - alert: EnvoyProxyCrashed
+          expr: >-
+            max by (k8s_cluster_name, namespace, pod, container) (kube_pod_container_status_last_terminated_exitcode{namespace=~".*", container="envoy"} != 0)
+            and on (k8s_cluster_name, namespace, pod, container)
+            max by (k8s_cluster_name, namespace, pod, container) (increase(kube_pod_container_status_restarts_total{namespace=~".*", container="envoy"}[15m])) > 0
+          labels:
+            severity: warning
+          annotations:
+            summary: "Envoy proxy {{ $labels.namespace }}/{{ $labels.pod }} crashed (exit {{ $value }})"
+            description: >-
+              The envoy container of this gateway proxy exited with
+              code {{ $value }} and restarted within the last 15m
+              (139 is a segmentation fault). Read `kubectl logs --previous`, note
+              the Envoy version, and check upstream for a fixed release.
+            runbook_url: "https://runbooks.example.com/EnvoyProxyCrashed"
     - name: platform-alerts.certificates
       interval: 1m
       rules:
