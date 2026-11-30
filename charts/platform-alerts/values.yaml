@@ -1013,6 +1013,19 @@ groups:
       window: 10m
       for: 10m
       severity: warning
+    # -- An Envoy proxy container that died with a non-zero exit code and
+    # restarted within `window` (`EnvoyProxyCrashed`). Reads
+    # kube-state-metrics' `kube_pod_container_status_last_terminated_exitcode`
+    # and `kube_pod_container_status_restarts_total`, not the proxies' own
+    # metrics, so `job` does not apply. `namespaceSelector` is a regular
+    # expression over the proxies' namespaces: Envoy Gateway's own namespace,
+    # plus the Gateways' namespaces when proxies run beside their Gateway.
+    proxyCrashes:
+      enabled: true
+      namespaceSelector: ".*"
+      container: envoy
+      window: 15m
+      severity: warning
 
   # cert-manager Certificates: expiry and readiness.
   #

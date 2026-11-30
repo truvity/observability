@@ -567,6 +567,17 @@
                 "for": { "$ref": "#/definitions/duration" },
                 "severity": { "$ref": "#/definitions/severity" }
               }
+            },
+            "proxyCrashes": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "enabled": { "type": "boolean" },
+                "namespaceSelector": { "type": "string", "pattern": "^[^\"]*$", "description": "A regular expression over the proxies' namespaces. No double quote." },
+                "container": { "type": "string", "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", "description": "The proxy container's name." },
+                "window": { "$ref": "#/definitions/duration" },
+                "severity": { "$ref": "#/definitions/severity" }
+              }
             }
           }
         },

@@ -56,6 +56,10 @@ func TestGenericGapsRenderTheirExpressions(t *testing.T) {
 			"EnvoyOutlierEjections": {
 				`sum by (` + c + `, namespace, pod, envoy_cluster_name) (increase(envoy_cluster_outlier_detection_ejections_enforced_total{` +
 					`job=~"envoy-gateway-system/envoy-proxy", envoy_cluster_name=~"(http|tls|grpc|tcp)route/.*"}[10m])) > 0`, "10m", "warning"},
+			"EnvoyProxyCrashed": {
+				`max by (` + pod + `) (kube_pod_container_status_last_terminated_exitcode{namespace=~".*", container="envoy"} != 0)` +
+					` and on (` + pod + `) max by (` + pod + `) (increase(kube_pod_container_status_restarts_total{namespace=~".*", container="envoy"}[15m])) > 0`,
+				"", "warning"},
 		},
 		"platform-alerts.certificates": {
 			"CertificateExpiringSoon":   {exp("14"), "", "warning"},
