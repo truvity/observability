@@ -1,0 +1,10 @@
+# The absent guard (#514) through ESOMetricsAbsent, with `clusterLabel` and
+# `absentLookback` (1d) at their defaults, as in the issue. Only the ESO
+# group and the store-free defaults render.
+groups:
+  writePath:
+    enabled: false
+  storeLimits:
+    enabled: false
+  eso:
+    enabled: true

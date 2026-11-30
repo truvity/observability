@@ -89,13 +89,38 @@ namespaceSelector: ".*"
 #   stores:
 #     - name: metrics
 #       rowsMetric: vm_rows_inserted_total
+#       selector: 'job=~"vmsingle-.+"'
 #       freeSpaceMetric: vm_free_disk_space_bytes
 #       freeSpaceLimitMetric: vm_free_disk_space_limit_bytes
 #     - name: logs
 #       rowsMetric: vl_rows_ingested_total
+#       selector: 'job=~"(.+-)?victoria-logs-single-server"'
 #
-# `name` labels the alert. `rowsMetric` is the counter the write-path
-# deadman watches. The two free-space metrics are optional and enable the
+# `name` labels the alert, and must be unique. `rowsMetric` is the counter
+# the write-path deadman watches (a bare metric name). `selector` is label
+# matchers, without braces, that pick THIS store's own series of that
+# counter: the deadman sums the counter, and an unscoped sum lets a store
+# that is still writing hide one that stopped. The same name is exported by
+# more than one process (VictoriaLogs' collector exports
+# `vl_rows_ingested_total` too), so the selector is required, and one that
+# does not narrow (no `label="value"` and no `label=~"regex"` other than
+# `.*`/`.+`, on a label other than `__name__` and `clusterLabel`) is
+# refused, as are two entries with the same counter and selector. With a
+# `clusterLabel` the deadman is per cluster: a cluster whose store stopped
+# writing, or whose store series went away, fires with that cluster's label
+# while the other clusters' stores keep writing.
+#
+# Idle stores: the deadman reads "no rows" as "dead", so it only suits a
+# store that always receives something. A Kubernetes estate's metrics store
+# and log store do (the agents' own series and logs); a trace store, or a
+# log store fed by one quiet source, may legitimately receive nothing. Such
+# a store sets `writePath: false` (the deadman skips it; the other store
+# rules still apply), or is given a heartbeat: a source that writes to it on
+# a fixed cadence, so silence means the write path. The deadman is per-store
+# opt-out rather than guessing which store is which: the chart cannot tell
+# a trace store from a metrics store by name.
+#
+# The two free-space metrics are optional and enable the
 # read-only rule for that store; a store that exports no such limit simply
 # gets no read-only rule, which is the honest outcome.
 stores: []
@@ -170,7 +195,8 @@ groups:
   # is written INTO the store that is refusing writes. Watching the rows
   # counter stop is the only rule that can see it.
   #
-  # Requires `stores` with a `rowsMetric` on each entry.
+  # Requires `stores` with a `rowsMetric` and a `selector` on each entry
+  # that does not set `writePath: false` (see `stores` above).
   writePath:
     enabled: true
     # -- Window over which the ingestion rate is measured.

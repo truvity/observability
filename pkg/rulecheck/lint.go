@@ -442,14 +442,21 @@ func isFunc(e metricsql.Expr, names ...string) bool {
 //
 //	(group by (<cluster>) (max_over_time(sel{<cluster>!=""}[lookback]))
 //	   unless group by (<cluster>) (sel{<cluster>!=""}))
+//	or ((group by (<cluster>) (max_over_time(sel{<cluster>=""}[lookback]))
+//	   unless ignoring (<cluster>) group by (<cluster>) (max_over_time(sel{<cluster>!=""}[lookback])))
+//	   unless ignoring (<cluster>) group by (<cluster>) (sel))
 //	or (absent(sel) unless on() group(max_over_time(sel[lookback])))
 //
 // A bare absent() is false while ANY cluster still exports the series, so
-// one cluster going dark is silent. The guard has two parts and both are
+// one cluster going dark is silent. The guard has three parts and all are
 // required: the whole-store absent() is left-hand of `unless on()` with a
-// max_over_time on the right, and is the arm of an `or` whose other arm is
-// the per-cluster comparison (an `unless` over an aggregation that keeps
-// the cluster label).
+// max_over_time on the right, and is the arm of an `or` whose other arms
+// are the per-cluster comparison (an `unless` over an aggregation that
+// keeps the cluster label) and the unlabelled one (an `unless` over the
+// lookback of `sel{<cluster>=""}`). Without the unlabelled arm, history
+// with no cluster label silences the whole-store absent() for the whole
+// lookback while the per-cluster arm, which requires the label, can never
+// fire for it (#514).
 func absentGuardCheck(e metricsql.Expr, cl string, report func(string, ...any)) {
 	walk(e, nil, func(n metricsql.Expr, path []pathElem) {
 		if !isFunc(n, "absent") {
@@ -457,7 +464,7 @@ func absentGuardCheck(e metricsql.Expr, cl string, report func(string, ...any)) 
 		}
 
 		whole := false
-		perCluster, lax := false, false
+		perCluster, lax, unlabelled := false, false, false
 
 		for _, p := range path {
 			if b, ok := p.e.(*metricsql.BinaryOpExpr); ok && strings.EqualFold(b.Op, "unless") && emptyOn(b) && p.side == 0 &&
@@ -477,6 +484,10 @@ func absentGuardCheck(e metricsql.Expr, cl string, report func(string, ...any)) 
 					perCluster = true
 					lax = lax || !strict
 				}
+
+				if unlabelledUnless(other, cl) {
+					unlabelled = true
+				}
 			}
 		}
 
@@ -484,13 +495,18 @@ func absentGuardCheck(e metricsql.Expr, cl string, report func(string, ...any)) 
 		case perCluster && lax:
 			report(`the per-cluster arm of this absent() guard does not require %s!="" on both sides: `+
 				"a stale series without the label holds the alert true on a healthy target", cl)
+		case perCluster && !unlabelled:
+			report(`this absent() guard has no arm for series without %s (an unless over the lookback of sel{%s=""}): `+
+				"history without the label silences the whole-store absent() for the whole lookback while the per-cluster arm can never fire for it", cl, cl)
 		case perCluster:
 		case whole:
 			report("absent() has the whole-store lookback guard but no per-cluster arm: one cluster going dark is silent while another still exports the series")
 		default:
 			report("absent() has no per-cluster guard: it is false while any cluster still exports the series. "+
-				"Use `(group by (%s) (max_over_time(sel{%s!=\"\"}[lookback])) unless group by (%s) (sel{%s!=\"\"})) "+
-				"or (absent(sel) unless on() group(max_over_time(sel[lookback])))`", cl, cl, cl, cl)
+				"Use `(group by (%[1]s) (max_over_time(sel{%[1]s!=\"\"}[lookback])) unless group by (%[1]s) (sel{%[1]s!=\"\"})) "+
+				"or ((group by (%[1]s) (max_over_time(sel{%[1]s=\"\"}[lookback])) unless ignoring (%[1]s) group by (%[1]s) (max_over_time(sel{%[1]s!=\"\"}[lookback]))) "+
+				"unless ignoring (%[1]s) group by (%[1]s) (sel)) "+
+				"or (absent(sel) unless on() group(max_over_time(sel[lookback])))`", cl)
 		}
 	})
 }
@@ -501,12 +517,23 @@ func absentGuardCheck(e metricsql.Expr, cl string, report func(string, ...any)) 
 // stale series without the label would sit on one side under a label set
 // the other can never match, and the alert would fire on a healthy target
 // until it aged out (v0.44.1).
+//
+// The unlabelled arm (an `unless` whose left side reads `sel{<cl>=""}`) is
+// not this comparison and is skipped: see unlabelledUnless.
 func keepsClusterUnless(e metricsql.Expr, cl string) (found, strict bool) {
 	strict = true
 
 	contains(e, func(n metricsql.Expr) bool {
 		b, ok := n.(*metricsql.BinaryOpExpr)
 		if !ok || !strings.EqualFold(b.Op, "unless") {
+			return false
+		}
+
+		if contains(b.Left, func(x metricsql.Expr) bool {
+			m, ok := x.(*metricsql.MetricExpr)
+
+			return ok && lacksCluster(m, cl)
+		}) {
 			return false
 		}
 
@@ -535,6 +562,50 @@ func keepsClusterUnless(e metricsql.Expr, cl string) (found, strict bool) {
 	})
 
 	return found, strict
+}
+
+// unlabelledUnless: e holds an `unless` whose left side reads the lookback
+// (max_over_time) of a selector that requires the cluster label to be
+// absent (`<cl>=""`): the arm that fires for a source that never carried
+// the label.
+func unlabelledUnless(e metricsql.Expr, cl string) bool {
+	return contains(e, func(n metricsql.Expr) bool {
+		b, ok := n.(*metricsql.BinaryOpExpr)
+		if !ok || !strings.EqualFold(b.Op, "unless") {
+			return false
+		}
+
+		return contains(b.Left, func(x metricsql.Expr) bool {
+			if !isFunc(x, "max_over_time") {
+				return false
+			}
+
+			return contains(x, func(y metricsql.Expr) bool {
+				m, ok := y.(*metricsql.MetricExpr)
+
+				return ok && lacksCluster(m, cl)
+			})
+		})
+	})
+}
+
+// lacksCluster: every filter group of m requires `<cl>=""`.
+func lacksCluster(m *metricsql.MetricExpr, cl string) bool {
+	for _, group := range m.LabelFilterss {
+		ok := false
+
+		for _, f := range group {
+			if f.Label == cl && !f.IsRegexp && !f.IsNegative && f.Value == "" {
+				ok = true
+			}
+		}
+
+		if !ok {
+			return false
+		}
+	}
+
+	return len(m.LabelFilterss) > 0
 }
 
 func requiresCluster(m *metricsql.MetricExpr, cl string) bool {

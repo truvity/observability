@@ -63,41 +63,70 @@ runbook_url: {{ printf "%s#%s" .url (lower .alert) | quote }}
 {{- end -}}
 
 {{/*
+A selector with one more label matcher: `sel{m}` for a bare metric name,
+`sel{..., m}` for a selector that already has matchers. Takes (dict "sel"
+<selector> "m" <matcher>).
+*/}}
+{{- define "platform-alerts.withMatcher" -}}
+{{- if hasSuffix "}" .sel -}}
+{{- printf `%s, %s}` (trimSuffix "}" .sel) .m -}}
+{{- else -}}
+{{- printf `%s{%s}` .sel .m -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
 A deadman for a series that must exist, per cluster.
 
 A bare `absent(sel)` is true only when NO series matches, and a metrics
 store can hold several clusters' series: the series vanishing from one
 cluster leaves the others' behind, `absent()` stays false, and the outage is
-silent. This renders, for a non-empty `clusterLabel`:
+silent. This renders, for a non-empty `clusterLabel` <c> and L = <c>, <by...>:
 
-  (group by (<cluster>, <by...>) (max_over_time(sel'[<absentLookback>]))
-     unless group by (<cluster>, <by...>) (sel'))
+  (group by (L) (max_over_time(sel{c!=""}[<absentLookback>]))
+     unless group by (L) (sel{c!=""}))
+  or ((group by (L) (max_over_time(sel{c=""}[<absentLookback>]))
+     unless ignoring (<c>) group by (L) (max_over_time(sel{c!=""}[<absentLookback>])))
+     unless ignoring (<c>) group by (L) (sel))
   or (absent(sel) unless on() group(max_over_time(sel[<absentLookback>])))
 
-where sel' is sel with `<cluster>!=""` added. A series without the cluster
-label (a stale one from before a relabel, say) would sit in the lookback side
-under a label set the current side can never match, and the first line would
-stay true until it aged out; requiring the label on both sides leaves it out
-of the per-cluster comparison. The whole-store line keeps the plain sel.
+Line 1, labelled: once per cluster (and per `by` label value) that HAD the
+series within `absentLookback` and no longer does; its result carries those
+labels, which the alert keeps (the rule omits the cluster label from its
+static labels). The label is required on both sides, so an unlabelled series
+never sits in the lookback side under a label set the current side cannot
+match.
 
-The first line fires once per cluster (and per `by` label value) that HAD
-the series within `absentLookback` and no longer does; its result carries
-those labels, which the alert keeps (the rule omits the cluster label from
-its static labels). The second keeps the whole-store `absent()` for "never
-existed / everything gone", and is silenced while the first can still see
-the series, so one outage is one alert. Empty `clusterLabel` renders the
-bare `absent()` byte for byte. `cur` is a suffix applied to the "now" side
-only (`== 1`); `by` lists extra labels to keep per series.
+Line 2, unlabelled: a source that never carried the cluster label (an
+external exporter, a single-cluster store) had the series within the lookback
+and nothing reports it now, labelled or not. It fires per `by` value with no
+cluster label. It is silenced where labelled history of the same `by` value
+exists, because line 1 already answers for that: a source relabelled during a
+migration leaves an unlabelled tail behind, and that tail must neither alert
+while the labelled series is current nor alert a second time beside line 1
+when it goes.
+
+Line 3, whole store: `absent()` for "never existed / everything gone". It is
+silenced by any history, which is now safe: every historical series is
+covered by line 1 (labelled) or line 2 (unlabelled, or unlabelled beside
+labelled, which line 1 covers). Before line 2 existed, unlabelled history
+silenced this line while line 1 could never fire for it, a blind window of a
+whole `absentLookback`.
+
+One outage is one alert. Empty `clusterLabel` renders the bare `absent()`
+byte for byte. `cur` is a suffix applied to the "now" side only (`== 1`);
+`by` lists extra labels to keep per series.
 */}}
 {{- define "platform-alerts.absentGuard" -}}
 {{- $r := .root -}}
 {{- $cur := default "" .cur -}}
 {{- if $r.Values.clusterLabel -}}
-{{- $l := join ", " (concat (list $r.Values.clusterLabel) (default (list) .by)) -}}
+{{- $cl := $r.Values.clusterLabel -}}
+{{- $l := join ", " (concat (list $cl) (default (list) .by)) -}}
 {{- $lb := $r.Values.absentLookback -}}
-{{- $sc := printf `%s{%s!=""}` .sel $r.Values.clusterLabel -}}
-{{- if hasSuffix "}" .sel -}}{{- $sc = printf `%s, %s!=""}` (trimSuffix "}" .sel) $r.Values.clusterLabel -}}{{- end -}}
-(group by ({{ $l }}) (max_over_time({{ $sc }}[{{ $lb }}])) unless group by ({{ $l }}) ({{ $sc }}{{ $cur }})) or (absent({{ .sel }}{{ $cur }}) unless on() group(max_over_time({{ .sel }}[{{ $lb }}])))
+{{- $sc := include "platform-alerts.withMatcher" (dict "sel" .sel "m" (printf `%s!=""` $cl)) -}}
+{{- $su := include "platform-alerts.withMatcher" (dict "sel" .sel "m" (printf `%s=""` $cl)) -}}
+(group by ({{ $l }}) (max_over_time({{ $sc }}[{{ $lb }}])) unless group by ({{ $l }}) ({{ $sc }}{{ $cur }})) or ((group by ({{ $l }}) (max_over_time({{ $su }}[{{ $lb }}])) unless ignoring ({{ $cl }}) group by ({{ $l }}) (max_over_time({{ $sc }}[{{ $lb }}]))) unless ignoring ({{ $cl }}) group by ({{ $l }}) ({{ .sel }}{{ $cur }})) or (absent({{ .sel }}{{ $cur }}) unless on() group(max_over_time({{ .sel }}[{{ $lb }}])))
 {{- else -}}
 absent({{ .sel }}{{ $cur }})
 {{- end -}}

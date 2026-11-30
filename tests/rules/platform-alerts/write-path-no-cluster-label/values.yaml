@@ -1,0 +1,14 @@
+# WritePathDead per store (#511) with `clusterLabel: ""`: the single-cluster
+# shape, `(sum(rate(<counter>{<selector>}[w])) or vector(0)) == 0`, still
+# scoped to each store by `selector`.
+clusterLabel: ""
+stores:
+  - name: a
+    rowsMetric: example_rows_inserted_total
+    selector: 'job="example-store-a"'
+  - name: b
+    rowsMetric: example_rows_inserted_total
+    selector: 'job="example-store-b"'
+groups:
+  storeLimits:
+    enabled: false

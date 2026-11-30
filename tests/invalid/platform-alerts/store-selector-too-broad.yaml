@@ -1,0 +1,6 @@
+# expect: which does not narrow to one store
+# A selector that matches every series of the counter is no selector at all.
+stores:
+  - name: metrics
+    rowsMetric: example_rows_inserted_total
+    selector: 'job=~".*", instance!=""'

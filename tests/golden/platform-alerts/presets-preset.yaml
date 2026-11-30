@@ -134,12 +134,19 @@ spec:
         # refusing writes. Reads keep working when writes do not, so
         # watching the rows counter stop is the only rule that sees it.
         #
-        # `or vector(0)` makes the rule fire for both shapes of the
-        # failure: the counter stops moving, and the counter disappears
-        # because the store is gone.
+        # Scoped to this store's own series by `selector`: an unscoped sum
+        # over every series of the counter lets a store (or a collector
+        # exporting the same name) that is still writing hide this one
+        # stopping.
+        #
+        # Per cluster: the rate side fires for a cluster whose store
+        # series are there and flat; the absent guard (see `*Absent`)
+        # fires for a cluster whose store series went away, and for no
+        # store series at all. The alert keeps the series' own cluster
+        # label.
         - alert: WritePathDead
           expr: >-
-            (sum(rate(vm_rows_inserted_total[5m])) or vector(0)) == 0
+            (sum by (k8s_cluster_name) (rate(vm_rows_inserted_total{job=~"vmsingle-.+"}[5m])) == 0) or (group by (k8s_cluster_name) (max_over_time(vm_rows_inserted_total{job=~"vmsingle-.+", k8s_cluster_name!=""}[1d])) unless group by (k8s_cluster_name) (vm_rows_inserted_total{job=~"vmsingle-.+", k8s_cluster_name!=""})) or ((group by (k8s_cluster_name) (max_over_time(vm_rows_inserted_total{job=~"vmsingle-.+", k8s_cluster_name=""}[1d])) unless ignoring (k8s_cluster_name) group by (k8s_cluster_name) (max_over_time(vm_rows_inserted_total{job=~"vmsingle-.+", k8s_cluster_name!=""}[1d]))) unless ignoring (k8s_cluster_name) group by (k8s_cluster_name) (vm_rows_inserted_total{job=~"vmsingle-.+"})) or (absent(vm_rows_inserted_total{job=~"vmsingle-.+"}) unless on() group(max_over_time(vm_rows_inserted_total{job=~"vmsingle-.+"}[1d])))
           for: 10m
           labels:
             severity: critical
@@ -147,7 +154,7 @@ spec:
           annotations:
             summary: "No rows written to the metrics store for 10m"
             description: >-
-              vm_rows_inserted_total has not advanced in 10m. The store may be
+              vm_rows_inserted_total{job=~"vmsingle-.+"} has not advanced in 10m{{ with $labels.k8s_cluster_name }} on cluster {{ . }}{{ end }}. The store may be
               read-only, out of disk, or gone; reads can keep working throughout, so
               nothing else will report this.
         # The write-path deadman for logs.
@@ -157,12 +164,19 @@ spec:
         # refusing writes. Reads keep working when writes do not, so
         # watching the rows counter stop is the only rule that sees it.
         #
-        # `or vector(0)` makes the rule fire for both shapes of the
-        # failure: the counter stops moving, and the counter disappears
-        # because the store is gone.
+        # Scoped to this store's own series by `selector`: an unscoped sum
+        # over every series of the counter lets a store (or a collector
+        # exporting the same name) that is still writing hide this one
+        # stopping.
+        #
+        # Per cluster: the rate side fires for a cluster whose store
+        # series are there and flat; the absent guard (see `*Absent`)
+        # fires for a cluster whose store series went away, and for no
+        # store series at all. The alert keeps the series' own cluster
+        # label.
         - alert: WritePathDead
           expr: >-
-            (sum(rate(vl_rows_ingested_total[5m])) or vector(0)) == 0
+            (sum by (k8s_cluster_name) (rate(vl_rows_ingested_total{job=~"(.+-)?victoria-logs-single-server"}[5m])) == 0) or (group by (k8s_cluster_name) (max_over_time(vl_rows_ingested_total{job=~"(.+-)?victoria-logs-single-server", k8s_cluster_name!=""}[1d])) unless group by (k8s_cluster_name) (vl_rows_ingested_total{job=~"(.+-)?victoria-logs-single-server", k8s_cluster_name!=""})) or ((group by (k8s_cluster_name) (max_over_time(vl_rows_ingested_total{job=~"(.+-)?victoria-logs-single-server", k8s_cluster_name=""}[1d])) unless ignoring (k8s_cluster_name) group by (k8s_cluster_name) (max_over_time(vl_rows_ingested_total{job=~"(.+-)?victoria-logs-single-server", k8s_cluster_name!=""}[1d]))) unless ignoring (k8s_cluster_name) group by (k8s_cluster_name) (vl_rows_ingested_total{job=~"(.+-)?victoria-logs-single-server"})) or (absent(vl_rows_ingested_total{job=~"(.+-)?victoria-logs-single-server"}) unless on() group(max_over_time(vl_rows_ingested_total{job=~"(.+-)?victoria-logs-single-server"}[1d])))
           for: 10m
           labels:
             severity: critical
@@ -170,7 +184,7 @@ spec:
           annotations:
             summary: "No rows written to the logs store for 10m"
             description: >-
-              vl_rows_ingested_total has not advanced in 10m. The store may be
+              vl_rows_ingested_total{job=~"(.+-)?victoria-logs-single-server"} has not advanced in 10m{{ with $labels.k8s_cluster_name }} on cluster {{ . }}{{ end }}. The store may be
               read-only, out of disk, or gone; reads can keep working throughout, so
               nothing else will report this.
     - name: platform-alerts.volumes
@@ -312,7 +326,7 @@ spec:
         # healthy to a rule that compares its values.
         - alert: NodeClaimMetricsAbsent
           expr: >-
-            (group by (k8s_cluster_name) (max_over_time(nodeclaim_status_condition{type="Launched", k8s_cluster_name!=""}[1d])) unless group by (k8s_cluster_name) (nodeclaim_status_condition{type="Launched", k8s_cluster_name!=""})) or (absent(nodeclaim_status_condition{type="Launched"}) unless on() group(max_over_time(nodeclaim_status_condition{type="Launched"}[1d])))
+            (group by (k8s_cluster_name) (max_over_time(nodeclaim_status_condition{type="Launched", k8s_cluster_name!=""}[1d])) unless group by (k8s_cluster_name) (nodeclaim_status_condition{type="Launched", k8s_cluster_name!=""})) or ((group by (k8s_cluster_name) (max_over_time(nodeclaim_status_condition{type="Launched", k8s_cluster_name=""}[1d])) unless ignoring (k8s_cluster_name) group by (k8s_cluster_name) (max_over_time(nodeclaim_status_condition{type="Launched", k8s_cluster_name!=""}[1d]))) unless ignoring (k8s_cluster_name) group by (k8s_cluster_name) (nodeclaim_status_condition{type="Launched"})) or (absent(nodeclaim_status_condition{type="Launched"}) unless on() group(max_over_time(nodeclaim_status_condition{type="Launched"}[1d])))
           for: 30m
           labels:
             severity: warning
@@ -391,7 +405,7 @@ spec:
         # `absent()`.
         - alert: ESOWebhookAbsent
           expr: >-
-            (group by (k8s_cluster_name, job) (max_over_time(up{namespace="external-secrets", job=~"external-secrets-webhook.*", k8s_cluster_name!=""}[1d])) unless group by (k8s_cluster_name, job) (up{namespace="external-secrets", job=~"external-secrets-webhook.*", k8s_cluster_name!=""})) or (absent(up{namespace="external-secrets", job=~"external-secrets-webhook.*"}) unless on() group(max_over_time(up{namespace="external-secrets", job=~"external-secrets-webhook.*"}[1d])))
+            (group by (k8s_cluster_name, job) (max_over_time(up{namespace="external-secrets", job=~"external-secrets-webhook.*", k8s_cluster_name!=""}[1d])) unless group by (k8s_cluster_name, job) (up{namespace="external-secrets", job=~"external-secrets-webhook.*", k8s_cluster_name!=""})) or ((group by (k8s_cluster_name, job) (max_over_time(up{namespace="external-secrets", job=~"external-secrets-webhook.*", k8s_cluster_name=""}[1d])) unless ignoring (k8s_cluster_name) group by (k8s_cluster_name, job) (max_over_time(up{namespace="external-secrets", job=~"external-secrets-webhook.*", k8s_cluster_name!=""}[1d]))) unless ignoring (k8s_cluster_name) group by (k8s_cluster_name, job) (up{namespace="external-secrets", job=~"external-secrets-webhook.*"})) or (absent(up{namespace="external-secrets", job=~"external-secrets-webhook.*"}) unless on() group(max_over_time(up{namespace="external-secrets", job=~"external-secrets-webhook.*"}[1d])))
           for: 5m
           labels:
             severity: critical
@@ -521,7 +535,7 @@ spec:
         # the pods are gone, the scrape is blocked).
         - alert: ESOMetricsAbsent
           expr: >-
-            (group by (k8s_cluster_name) (max_over_time(up{namespace="external-secrets", k8s_cluster_name!=""}[1d])) unless group by (k8s_cluster_name) (up{namespace="external-secrets", k8s_cluster_name!=""})) or (absent(up{namespace="external-secrets"}) unless on() group(max_over_time(up{namespace="external-secrets"}[1d])))
+            (group by (k8s_cluster_name) (max_over_time(up{namespace="external-secrets", k8s_cluster_name!=""}[1d])) unless group by (k8s_cluster_name) (up{namespace="external-secrets", k8s_cluster_name!=""})) or ((group by (k8s_cluster_name) (max_over_time(up{namespace="external-secrets", k8s_cluster_name=""}[1d])) unless ignoring (k8s_cluster_name) group by (k8s_cluster_name) (max_over_time(up{namespace="external-secrets", k8s_cluster_name!=""}[1d]))) unless ignoring (k8s_cluster_name) group by (k8s_cluster_name) (up{namespace="external-secrets"})) or (absent(up{namespace="external-secrets"}) unless on() group(max_over_time(up{namespace="external-secrets"}[1d])))
           for: 15m
           labels:
             severity: warning
@@ -590,7 +604,7 @@ spec:
         # (`expectedNamespaces`) to also catch one that never came up.
         - alert: ACKControllerAbsent
           expr: >-
-            (group by (k8s_cluster_name, namespace) (max_over_time(up{namespace=~"ack-.*", k8s_cluster_name!=""}[1d])) unless group by (k8s_cluster_name, namespace) (up{namespace=~"ack-.*", k8s_cluster_name!=""})) or (absent(up{namespace=~"ack-.*"}) unless on() group(max_over_time(up{namespace=~"ack-.*"}[1d])))
+            (group by (k8s_cluster_name, namespace) (max_over_time(up{namespace=~"ack-.*", k8s_cluster_name!=""}[1d])) unless group by (k8s_cluster_name, namespace) (up{namespace=~"ack-.*", k8s_cluster_name!=""})) or ((group by (k8s_cluster_name, namespace) (max_over_time(up{namespace=~"ack-.*", k8s_cluster_name=""}[1d])) unless ignoring (k8s_cluster_name) group by (k8s_cluster_name, namespace) (max_over_time(up{namespace=~"ack-.*", k8s_cluster_name!=""}[1d]))) unless ignoring (k8s_cluster_name) group by (k8s_cluster_name, namespace) (up{namespace=~"ack-.*"})) or (absent(up{namespace=~"ack-.*"}) unless on() group(max_over_time(up{namespace=~"ack-.*"}[1d])))
           for: 10m
           labels:
             severity: critical

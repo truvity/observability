@@ -72,13 +72,22 @@ func labelsOf(t *testing.T, golden, group, alert string) map[string]string {
 // non-empty clusterLabel and the default `absentLookback` of 1d: per cluster
 // (and per `by` label) a series that was there within the lookback and is
 // not now, or the whole-store absent() when it never existed in the window.
+//
+// The middle line is the unlabelled source (#514): history without the
+// cluster label, nothing current, and no labelled history the first line
+// already answers for.
 func absentGuard(sel, cur string, by ...string) string {
 	l := strings.Join(append([]string{"k8s_cluster_name"}, by...), ", ")
-	sc := sel + `{k8s_cluster_name!=""}`
-	if strings.HasSuffix(sel, "}") {
-		sc = strings.TrimSuffix(sel, "}") + `, k8s_cluster_name!=""}`
+	with := func(m string) string {
+		if strings.HasSuffix(sel, "}") {
+			return strings.TrimSuffix(sel, "}") + `, ` + m + `}`
+		}
+		return sel + `{` + m + `}`
 	}
+	sc, su := with(`k8s_cluster_name!=""`), with(`k8s_cluster_name=""`)
 	return `(group by (` + l + `) (max_over_time(` + sc + `[1d])) unless group by (` + l + `) (` + sc + cur + `)) or ` +
+		`((group by (` + l + `) (max_over_time(` + su + `[1d])) unless ignoring (k8s_cluster_name) group by (` + l + `) (max_over_time(` + sc + `[1d])))` +
+		` unless ignoring (k8s_cluster_name) group by (` + l + `) (` + sel + cur + `)) or ` +
 		`(absent(` + sel + cur + `) unless on() group(max_over_time(` + sel + `[1d])))`
 }
 
@@ -150,9 +159,14 @@ func TestACKAlertsRenderTheirExpressions(t *testing.T) {
 	named := groupAlerts(t, "golden/platform-alerts/ack-expected-namespaces.yaml", "platform-alerts.ack")
 	const union = `up{namespace=~"example-ack-one|example-ack-two"}`
 	clause := func(ns string) string {
-		return `(label_replace(group by (k8s_cluster_name) ` +
-			`(max_over_time(up{namespace=~"example-ack-one|example-ack-two", k8s_cluster_name!=""}[1d])), "namespace", "` + ns + `", "", "") ` +
+		hist := func(m string) string {
+			return `label_replace(group by (k8s_cluster_name) ` +
+				`(max_over_time(up{namespace=~"example-ack-one|example-ack-two", k8s_cluster_name` + m + `""}[1d])), "namespace", "` + ns + `", "", "")`
+		}
+		return `(` + hist("!=") + ` ` +
 			`unless group by (k8s_cluster_name, namespace) (up{namespace="` + ns + `", k8s_cluster_name!=""})) or ` +
+			`((` + hist("=") + ` unless ignoring (k8s_cluster_name) ` + hist("!=") + `) ` +
+			`unless ignoring (k8s_cluster_name) group by (k8s_cluster_name, namespace) (up{namespace="` + ns + `"})) or ` +
 			`(absent(up{namespace="` + ns + `"}) unless on() group(max_over_time(` + union + `[1d])))`
 	}
 	assert.Equal(t, clause("example-ack-one")+` or `+clause("example-ack-two"), strings.Join(strings.Fields(named["ACKControllerAbsent"].expr), " "))

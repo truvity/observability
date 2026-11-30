@@ -1,0 +1,6 @@
+# expect: matches on __name__
+# The metric is rowsMetric; a __name__ matcher in the selector fights it.
+stores:
+  - name: metrics
+    rowsMetric: example_rows_inserted_total
+    selector: '__name__="example_rows_inserted_total", job="example-metrics"'

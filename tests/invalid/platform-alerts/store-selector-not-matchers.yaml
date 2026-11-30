@@ -1,0 +1,7 @@
+# expect: which is not a list of label matchers
+# Braces, or anything else that is not label matchers, would render a broken
+# selector.
+stores:
+  - name: metrics
+    rowsMetric: example_rows_inserted_total
+    selector: '{job="example-metrics"}'

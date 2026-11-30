@@ -1,0 +1,9 @@
+# expect: watch the same series
+# One store watched twice under two names: two alerts for one outage.
+stores:
+  - name: metrics
+    rowsMetric: example_rows_inserted_total
+    selector: 'job="example-metrics"'
+  - name: metrics-again
+    rowsMetric: example_rows_inserted_total
+    selector: 'job = "example-metrics"'

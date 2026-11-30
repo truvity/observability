@@ -1,0 +1,11 @@
+# The absent guard (#514) through ESOMetricsAbsent, with `absentLookback`
+# shortened to 1h so "gone for longer than the lookback" fits in a test.
+# Only the ESO group and the store-free defaults render.
+absentLookback: 1h
+groups:
+  writePath:
+    enabled: false
+  storeLimits:
+    enabled: false
+  eso:
+    enabled: true

@@ -104,8 +104,15 @@ const (
 	lookbackBare = `group by (k8s_cluster_name) (max_over_time(up{job="x"}[1d]))`
 	currentBare  = `group by (k8s_cluster_name) (up{job="x"})`
 	wholeStore   = `(absent(up{job="x"}) unless on() group(max_over_time(up{job="x"}[1d])))`
+	// #514: a source that never carried the cluster label.
+	unlabelledArm = `((group by (k8s_cluster_name) (max_over_time(up{job="x", k8s_cluster_name=""}[1d]))` +
+		` unless ignoring (k8s_cluster_name) ` + lookbackSide + `)` +
+		` unless ignoring (k8s_cluster_name) group by (k8s_cluster_name) (up{job="x"}))`
 
-	guarded = `(` + lookbackSide + ` unless ` + currentSide + `) or ` + wholeStore
+	guarded = `(` + lookbackSide + ` unless ` + currentSide + `) or ` + unlabelledArm + ` or ` + wholeStore
+	// The v0.44.1 shape: unlabelled history silences the whole-store arm
+	// for the whole lookback while nothing else can fire for it.
+	guardedNoUnlabelled = `(` + lookbackSide + ` unless ` + currentSide + `) or ` + wholeStore
 )
 
 // v0.44.1: the per-cluster absent guard. A bare absent() is false while any
@@ -119,11 +126,12 @@ func TestAbsentNeedsThePerClusterGuard(t *testing.T) {
 		"GuardNoLabelFilter", `(`+lookbackBare+` unless `+currentBare+`) or `+wholeStore,
 		"GuardOneSideLax", `(`+lookbackSide+` unless `+currentBare+`) or `+wholeStore,
 		"GuardedLabelled", `label_replace(`+guarded+`, "source", "x", "", "")`,
+		"GuardNoUnlabelledArm", guardedNoUnlabelled,
 	)
 
 	assert.ElementsMatch(t, []string{
 		"absent-guard:Bare", "absent-guard:BareWithComparison", "absent-guard:WholeStoreOnly",
-		"absent-guard:GuardNoLabelFilter", "absent-guard:GuardOneSideLax",
+		"absent-guard:GuardNoLabelFilter", "absent-guard:GuardOneSideLax", "absent-guard:GuardNoUnlabelledArm",
 	}, checks(vs))
 }
 
@@ -173,6 +181,9 @@ func srcAbsent(names ...string) string {
 	for _, n := range names {
 		parts = append(parts, fmt.Sprintf(`label_replace((group by (k8s_cluster_name) (max_over_time(%[1]s{k8s_cluster_name!=""}[1d]))`+
 			` unless group by (k8s_cluster_name) (%[1]s{k8s_cluster_name!=""}))`+
+			` or ((group by (k8s_cluster_name) (max_over_time(%[1]s{k8s_cluster_name=""}[1d]))`+
+			` unless ignoring (k8s_cluster_name) group by (k8s_cluster_name) (max_over_time(%[1]s{k8s_cluster_name!=""}[1d])))`+
+			` unless ignoring (k8s_cluster_name) group by (k8s_cluster_name) (%[1]s))`+
 			` or (absent(%[1]s) unless on() group(max_over_time(%[1]s[1d]))), "source", "%[1]s", "", "")`, n))
 	}
 

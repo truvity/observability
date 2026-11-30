@@ -528,9 +528,16 @@ spec:
         seen within `lookback` that has none now. `<clusterLabel>!=""` is
         required on both sides, so a stale series from before a relabel
         cannot hold the alert true (the platform-alerts `*Absent` shape,
-        v0.44.1). The whole-store line (`absent()`) is silenced while the
-        per-cluster line can still see the series, so one outage is one
-        alert; it carries no cluster label. `source` names the metric.
+        v0.44.1). A source that never carried the cluster label has its own
+        line: unlabelled history with nothing current, labelled or not,
+        fires with no cluster label, and is silenced where labelled history
+        exists (the per-cluster line answers for that; a relabel migration's
+        unlabelled tail must neither alert nor alert twice). The whole-store
+        line (`absent()`) is silenced by any history, which one of the two
+        lines above then covers, so one outage is one alert; it carries no
+        cluster label. Before the unlabelled line, unlabelled history alone
+        silenced the whole-store line for a whole `lookback` while nothing
+        else could fire. `source` names the metric.
         */}}
         {{- if $sourceNames }}
         {{- $cl := $root.Values.tenancy.clusterLabel }}
@@ -538,7 +545,10 @@ spec:
         {{- $clauses := list }}
         {{- range $m := $sourceNames }}
         {{- if $cl }}
-        {{- $clauses = append $clauses (printf `label_replace((group by (%s) (max_over_time(%s{%s!=""}[%s])) unless group by (%s) (%s{%s!=""})) or (absent(%s) unless on() group(max_over_time(%s[%s]))), "source", "%s", "", "")` $cl $m $cl $lb $cl $m $cl $m $m $lb $m) }}
+        {{- $labelled := printf `(group by (%s) (max_over_time(%s{%s!=""}[%s])) unless group by (%s) (%s{%s!=""}))` $cl $m $cl $lb $cl $m $cl }}
+        {{- $unlabelled := printf `((group by (%s) (max_over_time(%s{%s=""}[%s])) unless ignoring (%s) group by (%s) (max_over_time(%s{%s!=""}[%s]))) unless ignoring (%s) group by (%s) (%s))` $cl $m $cl $lb $cl $cl $m $cl $lb $cl $cl $m }}
+        {{- $whole := printf `(absent(%s) unless on() group(max_over_time(%s[%s])))` $m $m $lb }}
+        {{- $clauses = append $clauses (printf `label_replace(%s or %s or %s, "source", "%s", "", "")` $labelled $unlabelled $whole $m) }}
         {{- else }}
         {{- $clauses = append $clauses (printf `label_replace(absent(%s) unless on() group(max_over_time(%s[%s])), "source", "%s", "", "")` $m $m $lb $m) }}
         {{- end }}

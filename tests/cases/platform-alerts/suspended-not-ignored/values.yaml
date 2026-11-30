@@ -6,6 +6,7 @@
 stores:
   - name: metrics
     rowsMetric: example_rows_inserted_total
+    selector: 'job="example-metrics"'
 
 groups:
   backups:

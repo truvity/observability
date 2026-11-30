@@ -1,0 +1,138 @@
+# SelfAlertSourceAbsent (observability-stack): the same unlabelled-history flaw as the
+# platform-alerts absent guard (#514).
+rule_files: [rules.yaml]
+evaluation_interval: 1m
+tests:
+  - name: 'an unlabelled source that disappears is detected (was silent for the whole 12h lookback)'
+    interval: 1m
+    input_series:
+      - series: 'example_vlagent_remotewrite_pending_data_bytes{k8s_cluster_name="k"}'
+        values: '0x200'
+      - series: 'example_vmalert_remotewrite_pending_data_bytes{k8s_cluster_name="k"}'
+        values: '0x200'
+      - series: 'example_vmauth_concurrent_requests_limit_reached_total{k8s_cluster_name="k"}'
+        values: '0x200'
+      - series: 'example_vm_rows_ignored_total'
+        values: '0x5 stale _x30'
+    alert_rule_test:
+      - eval_time: 25m
+        groupname: observability-stack.selfalerts
+        alertname: SelfAlertSourceAbsent
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              source: example_vm_rows_ignored_total
+            exp_annotations:
+              summary: A store self-alert has lost the series it watches
+              description: 'example_vm_rows_ignored_total was present within the last 12h and no longer is. The rules over it read an empty series as healthy, so every one of them is silent while this is true: check the scrape (the target''s up, the NetworkPolicy in front of it, the relabeling) before trusting a quiet dashboard.'
+
+  - name: 'a labelled source that disappears from one cluster alerts for that cluster only'
+    interval: 1m
+    input_series:
+      - series: 'example_vlagent_remotewrite_pending_data_bytes{k8s_cluster_name="k"}'
+        values: '0x200'
+      - series: 'example_vmalert_remotewrite_pending_data_bytes{k8s_cluster_name="k"}'
+        values: '0x200'
+      - series: 'example_vmauth_concurrent_requests_limit_reached_total{k8s_cluster_name="k"}'
+        values: '0x200'
+      - series: 'example_vm_rows_ignored_total{k8s_cluster_name="a"}'
+        values: '0x5 stale _x30'
+      - series: 'example_vm_rows_ignored_total{k8s_cluster_name="b"}'
+        values: '0x40'
+    alert_rule_test:
+      - eval_time: 25m
+        groupname: observability-stack.selfalerts
+        alertname: SelfAlertSourceAbsent
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              source: example_vm_rows_ignored_total
+              k8s_cluster_name: a
+            exp_annotations:
+              summary: A store self-alert has lost the series it watches
+              description: 'example_vm_rows_ignored_total on cluster a was present within the last 12h and no longer is. The rules over it read an empty series as healthy, so every one of them is silent while this is true: check the scrape (the target''s up, the NetworkPolicy in front of it, the relabeling) before trusting a quiet dashboard.'
+
+  - name: 'migration: the unlabelled tail of a relabelled source stays quiet while the labelled series is current'
+    interval: 1m
+    input_series:
+      - series: 'example_vlagent_remotewrite_pending_data_bytes{k8s_cluster_name="k"}'
+        values: '0x200'
+      - series: 'example_vmalert_remotewrite_pending_data_bytes{k8s_cluster_name="k"}'
+        values: '0x200'
+      - series: 'example_vmauth_concurrent_requests_limit_reached_total{k8s_cluster_name="k"}'
+        values: '0x200'
+      - series: 'example_vm_rows_ignored_total'
+        values: '0x10 stale _x30'
+      - series: 'example_vm_rows_ignored_total{k8s_cluster_name="a"}'
+        values: '_x10 0x30'
+    alert_rule_test:
+      - eval_time: 35m
+        groupname: observability-stack.selfalerts
+        alertname: SelfAlertSourceAbsent
+        exp_alerts: []
+
+  - name: 'migration: once the labelled series goes too, exactly one alert, for its cluster'
+    interval: 1m
+    input_series:
+      - series: 'example_vlagent_remotewrite_pending_data_bytes{k8s_cluster_name="k"}'
+        values: '0x200'
+      - series: 'example_vmalert_remotewrite_pending_data_bytes{k8s_cluster_name="k"}'
+        values: '0x200'
+      - series: 'example_vmauth_concurrent_requests_limit_reached_total{k8s_cluster_name="k"}'
+        values: '0x200'
+      - series: 'example_vm_rows_ignored_total'
+        values: '0x10 stale _x40'
+      - series: 'example_vm_rows_ignored_total{k8s_cluster_name="a"}'
+        values: '_x10 0x5 stale _x30'
+    alert_rule_test:
+      - eval_time: 40m
+        groupname: observability-stack.selfalerts
+        alertname: SelfAlertSourceAbsent
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              source: example_vm_rows_ignored_total
+              k8s_cluster_name: a
+            exp_annotations:
+              summary: A store self-alert has lost the series it watches
+              description: 'example_vm_rows_ignored_total on cluster a was present within the last 12h and no longer is. The rules over it read an empty series as healthy, so every one of them is silent while this is true: check the scrape (the target''s up, the NetworkPolicy in front of it, the relabeling) before trusting a quiet dashboard.'
+
+  - name: 'a source that never existed alerts through the whole-store absent()'
+    interval: 1m
+    input_series:
+      - series: 'example_vlagent_remotewrite_pending_data_bytes{k8s_cluster_name="k"}'
+        values: '0x200'
+      - series: 'example_vmalert_remotewrite_pending_data_bytes{k8s_cluster_name="k"}'
+        values: '0x200'
+      - series: 'example_vmauth_concurrent_requests_limit_reached_total{k8s_cluster_name="k"}'
+        values: '0x200'
+    alert_rule_test:
+      - eval_time: 20m
+        groupname: observability-stack.selfalerts
+        alertname: SelfAlertSourceAbsent
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              source: example_vm_rows_ignored_total
+            exp_annotations:
+              summary: A store self-alert has lost the series it watches
+              description: 'example_vm_rows_ignored_total was present within the last 12h and no longer is. The rules over it read an empty series as healthy, so every one of them is silent while this is true: check the scrape (the target''s up, the NetworkPolicy in front of it, the relabeling) before trusting a quiet dashboard.'
+
+  - name: 'every source present stays quiet'
+    interval: 1m
+    input_series:
+      - series: 'example_vlagent_remotewrite_pending_data_bytes{k8s_cluster_name="k"}'
+        values: '0x200'
+      - series: 'example_vmalert_remotewrite_pending_data_bytes{k8s_cluster_name="k"}'
+        values: '0x200'
+      - series: 'example_vmauth_concurrent_requests_limit_reached_total{k8s_cluster_name="k"}'
+        values: '0x200'
+      - series: 'example_vm_rows_ignored_total'
+        values: '0x40'
+      - series: 'example_vm_rows_ignored_total{k8s_cluster_name="a"}'
+        values: '0x40'
+    alert_rule_test:
+      - eval_time: 30m
+        groupname: observability-stack.selfalerts
+        alertname: SelfAlertSourceAbsent
+        exp_alerts: []

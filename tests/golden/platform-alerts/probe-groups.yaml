@@ -49,7 +49,7 @@ spec:
         # one, which is what a single-probe estate wants.
         - alert: ExampleStatusDownAbsent
           expr: >-
-            (group by (k8s_cluster_name, probe) (max_over_time(probe_success{probe=~"example-status", k8s_cluster_name!=""}[1d])) unless group by (k8s_cluster_name, probe) (probe_success{probe=~"example-status", k8s_cluster_name!=""})) or (absent(probe_success{probe=~"example-status"}) unless on() group(max_over_time(probe_success{probe=~"example-status"}[1d])))
+            (group by (k8s_cluster_name, probe) (max_over_time(probe_success{probe=~"example-status", k8s_cluster_name!=""}[1d])) unless group by (k8s_cluster_name, probe) (probe_success{probe=~"example-status", k8s_cluster_name!=""})) or ((group by (k8s_cluster_name, probe) (max_over_time(probe_success{probe=~"example-status", k8s_cluster_name=""}[1d])) unless ignoring (k8s_cluster_name) group by (k8s_cluster_name, probe) (max_over_time(probe_success{probe=~"example-status", k8s_cluster_name!=""}[1d]))) unless ignoring (k8s_cluster_name) group by (k8s_cluster_name, probe) (probe_success{probe=~"example-status"})) or (absent(probe_success{probe=~"example-status"}) unless on() group(max_over_time(probe_success{probe=~"example-status"}[1d])))
           for: 15m
           labels:
             severity: critical
@@ -91,7 +91,7 @@ spec:
         # one, which is what a single-probe estate wants.
         - alert: ExampleListenerDownAbsent
           expr: >-
-            (group by (k8s_cluster_name, probe) (max_over_time(probe_success{probe=~"example-listener-.+", k8s_cluster_name!=""}[1d])) unless group by (k8s_cluster_name, probe) (probe_success{probe=~"example-listener-.+", k8s_cluster_name!=""})) or (absent(probe_success{probe=~"example-listener-.+"}) unless on() group(max_over_time(probe_success{probe=~"example-listener-.+"}[1d])))
+            (group by (k8s_cluster_name, probe) (max_over_time(probe_success{probe=~"example-listener-.+", k8s_cluster_name!=""}[1d])) unless group by (k8s_cluster_name, probe) (probe_success{probe=~"example-listener-.+", k8s_cluster_name!=""})) or ((group by (k8s_cluster_name, probe) (max_over_time(probe_success{probe=~"example-listener-.+", k8s_cluster_name=""}[1d])) unless ignoring (k8s_cluster_name) group by (k8s_cluster_name, probe) (max_over_time(probe_success{probe=~"example-listener-.+", k8s_cluster_name!=""}[1d]))) unless ignoring (k8s_cluster_name) group by (k8s_cluster_name, probe) (probe_success{probe=~"example-listener-.+"})) or (absent(probe_success{probe=~"example-listener-.+"}) unless on() group(max_over_time(probe_success{probe=~"example-listener-.+"}[1d])))
           for: 15m
           labels:
             severity: warning
@@ -138,7 +138,7 @@ spec:
         # one, which is what a single-probe estate wants.
         - alert: ExampleHTTPDownAbsent
           expr: >-
-            (group by (k8s_cluster_name, probe) (max_over_time(probe_success{probe=~"example-http-.+", k8s_cluster_name!=""}[1d])) unless group by (k8s_cluster_name, probe) (probe_success{probe=~"example-http-.+", k8s_cluster_name!=""})) or (absent(probe_success{probe=~"example-http-.+"}) unless on() group(max_over_time(probe_success{probe=~"example-http-.+"}[1d])))
+            (group by (k8s_cluster_name, probe) (max_over_time(probe_success{probe=~"example-http-.+", k8s_cluster_name!=""}[1d])) unless group by (k8s_cluster_name, probe) (probe_success{probe=~"example-http-.+", k8s_cluster_name!=""})) or ((group by (k8s_cluster_name, probe) (max_over_time(probe_success{probe=~"example-http-.+", k8s_cluster_name=""}[1d])) unless ignoring (k8s_cluster_name) group by (k8s_cluster_name, probe) (max_over_time(probe_success{probe=~"example-http-.+", k8s_cluster_name!=""}[1d]))) unless ignoring (k8s_cluster_name) group by (k8s_cluster_name, probe) (probe_success{probe=~"example-http-.+"})) or (absent(probe_success{probe=~"example-http-.+"}) unless on() group(max_over_time(probe_success{probe=~"example-http-.+"}[1d])))
           for: 15m
           labels:
             severity: warning

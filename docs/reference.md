@@ -42,7 +42,7 @@ be a copy that goes stale at the first bump, and the render cannot.
 | `commonLabels` | map | `{}` | Labels added to every rule. The Alertmanager routing tree reads these. `severity` always wins over a common label of the same name. |
 | `runbookBaseUrl` | string | `""` | Base for each alert's `runbook_url`; the alert name is appended. Empty renders no annotation at all rather than a blank one. |
 | `interval` | duration | `1m` | How often vmalert evaluates these groups. |
-| `absentLookback` | duration | `1d` | How far back a `*Absent` guard looks for a series that is no longer there. A bare `absent()` is true only when the series is missing from EVERY cluster in the store, so one cluster losing a controller was silent. With a `clusterLabel`, each guard instead fires for a cluster (ACK: and namespace; probes: and probe) that HAD the series within this window and does not now, and keeps the whole-store `absent()` for "never existed / everything gone" (silenced while the per-cluster side can still see the series, so one outage is one alert). The per-cluster alert carries that cluster's own `clusterLabel` value, whatever `keepClusterLabel` says (the common label would stamp every cluster with the store's); the whole-store one has none. A cluster, controller or probe removed on purpose stops alerting once the window has passed. `clusterLabel: ""` renders the bare `absent()` byte for byte. |
+| `absentLookback` | duration | `1d` | How far back a `*Absent` guard looks for a series that is no longer there. A bare `absent()` is true only when the series is missing from EVERY cluster in the store, so one cluster losing a controller was silent. With a `clusterLabel`, each guard instead fires for a cluster (ACK: and namespace; probes: and probe) that HAD the series within this window and does not now, fires for a source that never carried the cluster label (an external exporter) once nothing reports the series any more, labelled or not (no cluster label on that alert; silenced where labelled history exists, which the per-cluster side answers for, so a relabel migration's unlabelled tail neither alerts nor alerts twice), and keeps the whole-store `absent()` for "never existed / everything gone" (silenced while either side can still see the series, so one outage is one alert). The per-cluster alert carries that cluster's own `clusterLabel` value, whatever `keepClusterLabel` says (the common label would stamp every cluster with the store's); the whole-store one has none. A cluster, controller or probe removed on purpose stops alerting once the window has passed. `clusterLabel: ""` renders the bare `absent()` byte for byte. |
 | `namespaceSelector` | regex | `".*"` | Objects in namespaces that do not match are ignored by the Kubernetes-object rules. |
 | `clusterLabel` | string | `k8s_cluster_name` | 0.11.3. The label naming the cluster on a store that holds several; every join and per-object aggregation in the backup, volume and Kargo rules matches on it, because two clusters can share a namespace or object name and a join without it fails with a duplicate-series 422 (the rule never fires) or pairs series across clusters. Equal to `observability-stack`'s `tenancy.clusterLabel`. Absent on both sides (a single-cluster store) it still matches. `""` renders the 0.11.2 expressions byte for byte. |
 | `ownerLabel` | string | `""` | **Opt-in.** The label naming the owning company (`owner`, as `observability-emitters` `tenancy.owners` stamps it); added to the `by (...)` of the aggregating rules about a namespaced object and of `NodeClaimNotReady`, so the alert keeps it. `""` renders the previous expressions byte for byte. See docs/tenancy-owner.md. |
@@ -52,8 +52,10 @@ be a copy that goes stale at the first bump, and the render cannot.
 
 | Field | Required | What it does |
 |---|---|---|
-| `name` | yes | Labels the alert. Not a Kubernetes object name. |
-| `rowsMetric` | when `groups.writePath.enabled` | The counter the write-path deadman watches. |
+| `name` | yes | Labels the alert (`store`). Not a Kubernetes object name. Unique: two entries with one name are refused. |
+| `rowsMetric` | when `groups.writePath.enabled`, unless `writePath: false` | The counter the write-path deadman watches. A bare metric name (the schema refuses braces). |
+| `selector` | when `groups.writePath.enabled`, unless `writePath: false` | Label matchers, without braces, that pick THIS store's own series of `rowsMetric`, e.g. `job="vmsingle-metrics"`. The deadman sums the counter; without a selector a store that still writes (or a collector exporting the same name, as VictoriaLogs' collector does with `vl_rows_ingested_total`) hides one that stopped. Refused: missing, not label matchers, matching on `__name__`, or not narrowing (no `label="value"` and no `label=~"regex"` other than `.*`/`.+`, on a label other than `__name__` and `clusterLabel`), and two entries with the same counter and selector. |
+| `writePath` | no (default watched) | `false`: the write-path deadman skips this store. For a store that can legitimately receive no rows (a trace store, a log store fed by one quiet source). The alternative is a heartbeat that writes to the store on a fixed cadence. |
 | `freeSpaceMetric` | with `freeSpaceLimitMetric` | The store's own exported free-space gauge. |
 | `freeSpaceLimitMetric` | with `freeSpaceMetric` | The store's own exported limit at which it stops accepting writes. |
 
@@ -66,13 +68,15 @@ For the VictoriaMetrics family:
 stores:
   - name: metrics
     rowsMetric: vm_rows_inserted_total
+    selector: 'job=~"vmsingle-.+"'
     freeSpaceMetric: vm_free_disk_space_bytes
     freeSpaceLimitMetric: vm_free_disk_space_limit_bytes
   - name: logs
     rowsMetric: vl_rows_ingested_total
+    selector: 'job=~"(.+-)?victoria-logs-single-server"'
 ```
 
-Read these off your own stores' `/metrics` rather than copying them: they
+(`presets/stores-victoria.yaml` is exactly this.) Read these off your own stores' `/metrics` rather than copying them: they
 differ between versions, and a wrong name is a rule that never fires.
 
 ### `groups.backups`
@@ -102,12 +106,12 @@ break them.
 
 | Value | Type | Default | What it does |
 |---|---|---|---|
-| `enabled` | bool | `true` | Renders one deadman per store. Requires `stores`. |
+| `enabled` | bool | `true` | Renders one deadman per store that does not set `writePath: false`. Requires `stores`, each watched one with `rowsMetric` and `selector`. |
 | `window` | duration | `5m` | Window over which the ingestion rate is measured. |
 | `for` | duration | `10m` | How long the rate must stay at zero before firing. |
 | `severity` | enum | `critical` | Severity of `WritePathDead`. |
 
-Alerts: `WritePathDead`, one per store, labelled `store`.
+Alerts: `WritePathDead`, one per store, labelled `store`. With a `clusterLabel` the expression is `(sum by (<cluster>) (rate(<rowsMetric>{<selector>}[window])) == 0) or <absent guard over <rowsMetric>{<selector>}>` (see `absentLookback`): a cluster whose store series are there and flat fires, a cluster whose store series went away fires, and no store series at all fires once; each with the series' own cluster label, not `commonLabels`'. `clusterLabel: ""` renders `(sum(rate(<rowsMetric>{<selector>}[window])) or vector(0)) == 0`. A counter reset (a restart) does not fire: `rate()` reads through it.
 
 ### `groups.volumes`
 

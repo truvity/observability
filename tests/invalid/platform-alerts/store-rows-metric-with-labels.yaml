@@ -1,0 +1,7 @@
+# expect: rowsMetric
+# The labels belong in `selector`; braces in the metric would render a broken
+# selector once the selector is appended.
+stores:
+  - name: metrics
+    rowsMetric: example_rows_inserted_total{job="example-metrics"}
+    selector: 'job="example-metrics"'
