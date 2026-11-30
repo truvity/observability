@@ -605,8 +605,10 @@ metrics:
       #   - of the `kube_job_*` series whose `job_name` matches
       #     `<pattern>` or `<pattern>-*` (a CronJob's Jobs are named
       #     `<cronjob>-<timestamp>`) only `keepMetrics` are stored.
-      # `keepMetrics` are the three the BackupJobFailed alert reads
-      # (`kube_job_created`, `kube_job_owner`, `kube_job_status_failed`).
+      # `keepMetrics` are what the BackupJobFailed alert reads
+      # (`kube_job_created`, `kube_job_owner`, `kube_job_failed` — the Job's
+      # terminal Failed condition) plus `kube_job_status_failed`, which it
+      # read before and other consumers may still read.
       # That alert (charts/platform-alerts, `groups.backup`) reads them for
       # the Jobs of a CronJob in its `namespaceSelector`; it is the ONLY
       # rule or dashboard that reads any `kube_job_*` series. For Jobs that
@@ -615,7 +617,7 @@ metrics:
       # alert has nothing to say about it (it would otherwise alert on a
       # failed janitor run as a failed backup). `CronJobNotSucceeding`
       # reads `kube_cronjob_*`, not `kube_job_*`, and is unaffected. Keep
-      # the three for any matched CronJob a `backup` alert must watch. A
+      # these for any matched CronJob a `backup` alert must watch. A
       # pattern names the Jobs or CronJobs. Example:
       #   namePattern: "nightly-backup|queue-janitor"
       # What stops existing for the matched Jobs and pods: every other
@@ -629,6 +631,7 @@ metrics:
         keepMetrics:
           - kube_job_created
           - kube_job_owner
+          - kube_job_failed
           - kube_job_status_failed
     # -- OPT-IN, off by default (every list empty renders exactly what it
     # rendered before): collapse the IDENTITY of series from short-lived
@@ -1660,8 +1663,8 @@ kube-state-metrics:
   #
   #   cronjobs, jobs        - docs/safety.md's CronJobNotSucceeding /
   #                           BackupJobFailed / the self-alerts snapshot-age
-  #                           rules read kube_cronjob_status_last_successful_time
-  #                           and kube_job_status_failed.
+  #                           rules read kube_cronjob_status_last_successful_time,
+  #                           kube_cronjob_created and kube_job_failed.
   #   persistentvolumeclaims - VolumeSmallerThanClaimed reads
   #                           kube_persistentvolumeclaim_resource_requests_storage_bytes.
   #   pods, nodes           - a fleet's own crashloop and node-pressure

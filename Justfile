@@ -54,7 +54,8 @@ lint:
     # and pulls nothing — see hack/check-image-refs.py's own header.
     python3 hack/check-image-refs.py
 
-# Golden renders, then the Go library's own tests.
+# Golden renders, the Go library's own tests, then the behavioural rule
+# tests (`rules-test` below).
 #
 # One recipe, because they answer the same question from two sides: the
 # goldens prove the charts render what we think, and the library tests
@@ -62,6 +63,19 @@ lint:
 test:
     hack/golden.sh
     go test ./... -coverprofile=coverage.out
+    hack/rules-test.sh
+
+# Behavioural rule tests: render each tests/rules/<chart>/<case>/values.yaml,
+# extract every VMRule's groups into a plain rule file, and evaluate it
+# against the case's synthetic time series with vmalert-tool (devbox.json's
+# victoriametrics package, the version the stack runs). Lint, goldens and
+# rulecheck prove a rule renders and parses; this proves it FIRES on the
+# failure it is for and stays quiet on the healthy case. Contract:
+# tests/rules/README.md. With arguments, runs only those case directories:
+#
+#   just rules-test tests/rules/platform-alerts/backups
+rules-test *cases:
+    hack/rules-test.sh {{ cases }}
 
 # The portal's single-page app (apps/portal): install exactly what the
 # lockfile says, type-check, run its tests (the published schema, the

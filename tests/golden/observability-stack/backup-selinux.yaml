@@ -2894,7 +2894,9 @@ spec:
         - alert: MetricStoreSnapshotOlderThanWindow
           expr: >-
             time() - max(
-              kube_cronjob_status_last_successful_time{namespace="default", cronjob="observability-stack-backup-metrics-incremental"}
+              max_over_time(kube_cronjob_status_last_successful_time{namespace="default", cronjob="observability-stack-backup-metrics-incremental"}[150m])
+              or
+              kube_cronjob_created{namespace="default", cronjob="observability-stack-backup-metrics-incremental"}
             ) > 150m
           for: 30m
           labels:
@@ -2903,14 +2905,17 @@ spec:
             summary: "The metrics store's newest backup snapshot is stale"
             description: >-
               No successful run of observability-stack-backup-metrics-incremental
-              within 150m. A CronJob that has stopped
+              within 150m (or none at all since it was
+              created more than 150m ago). A CronJob that has stopped
               being scheduled produces no failures at all, which is the
               same reasoning platform-alerts' CronJobNotSucceeding rule
               uses for any other CronJob.
         - alert: LogStoreSnapshotOlderThanWindow
           expr: >-
             time() - max(
-              kube_cronjob_status_last_successful_time{namespace="default", cronjob="observability-stack-backup-logs"}
+              max_over_time(kube_cronjob_status_last_successful_time{namespace="default", cronjob="observability-stack-backup-logs"}[2h])
+              or
+              kube_cronjob_created{namespace="default", cronjob="observability-stack-backup-logs"}
             ) > 2h
           for: 30m
           labels:
@@ -2919,13 +2924,16 @@ spec:
             summary: "The log store's newest backup snapshot is stale"
             description: >-
               No successful run of observability-stack-backup-logs
-              within 2h. A CronJob that has
+              within 2h (or none at all since it was
+              created more than 2h ago). A CronJob that has
               stopped being scheduled produces no failures at all — the
               same blind spot the metrics store's own rule exists for.
         - alert: TraceStoreSnapshotOlderThanWindow
           expr: >-
             time() - max(
-              kube_cronjob_status_last_successful_time{namespace="default", cronjob="observability-stack-backup-traces"}
+              max_over_time(kube_cronjob_status_last_successful_time{namespace="default", cronjob="observability-stack-backup-traces"}[2h])
+              or
+              kube_cronjob_created{namespace="default", cronjob="observability-stack-backup-traces"}
             ) > 2h
           for: 30m
           labels:
@@ -2934,7 +2942,8 @@ spec:
             summary: "The trace store's newest backup snapshot is stale"
             description: >-
               No successful run of observability-stack-backup-traces
-              within 2h. A CronJob that has
+              within 2h (or none at all since it was
+              created more than 2h ago). A CronJob that has
               stopped being scheduled produces no failures at all — the
               same blind spot the metrics store's own rule exists for.
 

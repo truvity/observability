@@ -1,0 +1,9 @@
+# excludeCronjobs: an excluded CronJob is skipped by both backup rules,
+# including the never-succeeded arm of CronJobNotSucceeding.
+stores:
+  - name: metrics
+    rowsMetric: example_rows_inserted_total
+groups:
+  backups:
+    enabled: true
+    excludeCronjobs: ".*-restore-drill"

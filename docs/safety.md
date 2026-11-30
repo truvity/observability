@@ -167,8 +167,8 @@ behave exactly as before.
 The cost is honest: an ACCIDENTAL suspension — one of the causes the
 section above names — is no longer caught by `CronJobNotSucceeding`.
 It is visible in the CronJob's own spec and in
-`kube_cronjob_spec_suspend`, and `ignoreSuspended: false` restores the
-0.10.0 expressions byte for byte for an estate that would rather page on
+`kube_cronjob_spec_suspend`, and `ignoreSuspended: false` drops the
+suspend clause from both rules for an estate that would rather page on
 it. Proved against a real victoria-metrics — suspended, active, and
 suspend-series-absent, for both rules, old expression and new — by
 hack/platform-alerts-suspended-proof.sh (`just
@@ -213,6 +213,30 @@ series through vmalert's pending/firing state machine and has no
 concept of a join across metrics) — see
 hack/platform-alerts-newest-job-proof.sh, run with `just
 platform-alerts-newest-job-proof`.
+
+Since then the rule reads `kube_job_failed{condition="true"}`, the Job's
+terminal Failed condition, instead of `kube_job_status_failed`, which
+counts failed PODS: a Job whose first pod failed and whose retry
+completed still had a failed-pod count of 1, and as the newest Job it
+kept the alert up until the next run. A retry still in progress is not a
+failed backup either; a retry that never completes is
+`CronJobNotSucceeding`'s to report. Every input is reduced to one series
+per object before the join, so two kube-state-metrics replicas (the same
+Job under two `instance` labels) no longer make the join fail with
+"duplicate time series". These shapes are evaluated by vmalert-tool in
+tests/rules/platform-alerts/ (`just rules-test`).
+
+### A backup CronJob that never succeeded
+
+`CronJobNotSucceeding` read only `kube_cronjob_status_last_successful_time`,
+and kube-state-metrics emits no such sample until the first success —
+not a zero, nothing. A backup CronJob that never once completed (or never
+started) was therefore invisible to it forever, and to the stack's own
+`*StoreSnapshotOlderThanWindow` rules for the same reason. Both now fall
+back to the CronJob's creation time (`kube_cronjob_created`): a CronJob
+older than its grace (`groups.backups.firstRunGrace`, default
+`maxSuccessAge`; the store's `maxAge` for the self-alerts) with no
+last-success series fires.
 
 ### A volume that was never mounted
 

@@ -1,0 +1,194 @@
+
+# CronJobNotSucceeding (#509, #510). Times are absolute: vmalert-tool starts
+# every test at 946684800 (2000-01-01T00:00:00Z), so a value of 946500000
+# is about 51h before the first sample.
+rule_files:
+- rules.yaml
+evaluation_interval: 1m
+tests:
+- name: '#509 reproducer: an old, never-successful, unsuspended CronJob fires'
+  interval: 1m
+  input_series:
+  - series: kube_cronjob_created{k8s_cluster_name="a",namespace="backup",cronjob="daily"}
+    values: 946500000x30
+  - series: kube_cronjob_spec_suspend{k8s_cluster_name="a",namespace="backup",cronjob="daily"}
+    values: '0x30'
+  alert_rule_test:
+  - eval_time: 20m
+    groupname: platform-alerts.backups
+    alertname: CronJobNotSucceeding
+    exp_alerts:
+    - exp_labels:
+        severity: critical
+        k8s_cluster_name: a
+        namespace: backup
+        cronjob: daily
+      exp_annotations:
+        description: No successful run in 26h, or none at all in the 26h since it was created. A job that has stopped being scheduled, or never started, produces no failures at all, so this is the only rule that can see it. Check that the CronJob exists, is not suspended, and that its last Job completed.
+        summary: CronJob backup/daily has not succeeded within 26h
+- name: a CronJob created within the first-run grace (1h ago) does not fire
+  interval: 1m
+  input_series:
+  - series: kube_cronjob_created{k8s_cluster_name="a",namespace="backup",cronjob="daily"}
+    values: 946681200x30
+  - series: kube_cronjob_spec_suspend{k8s_cluster_name="a",namespace="backup",cronjob="daily"}
+    values: '0x30'
+  alert_rule_test:
+  - eval_time: 20m
+    groupname: platform-alerts.backups
+    alertname: CronJobNotSucceeding
+    exp_alerts: []
+- name: a recent success does not fire
+  interval: 1m
+  input_series:
+  - series: kube_cronjob_created{k8s_cluster_name="a",namespace="backup",cronjob="daily"}
+    values: 946500000x30
+  - series: kube_cronjob_status_last_successful_time{k8s_cluster_name="a",namespace="backup",cronjob="daily"}
+    values: 946677600x30
+  - series: kube_cronjob_spec_suspend{k8s_cluster_name="a",namespace="backup",cronjob="daily"}
+    values: '0x30'
+  alert_rule_test:
+  - eval_time: 20m
+    groupname: platform-alerts.backups
+    alertname: CronJobNotSucceeding
+    exp_alerts: []
+- name: a stale success (30h) fires
+  interval: 1m
+  input_series:
+  - series: kube_cronjob_created{k8s_cluster_name="a",namespace="backup",cronjob="daily"}
+    values: 946500000x30
+  - series: kube_cronjob_status_last_successful_time{k8s_cluster_name="a",namespace="backup",cronjob="daily"}
+    values: 946576800x30
+  - series: kube_cronjob_spec_suspend{k8s_cluster_name="a",namespace="backup",cronjob="daily"}
+    values: '0x30'
+  alert_rule_test:
+  - eval_time: 20m
+    groupname: platform-alerts.backups
+    alertname: CronJobNotSucceeding
+    exp_alerts:
+    - exp_labels:
+        severity: critical
+        k8s_cluster_name: a
+        namespace: backup
+        cronjob: daily
+      exp_annotations:
+        description: No successful run in 26h, or none at all in the 26h since it was created. A job that has stopped being scheduled, or never started, produces no failures at all, so this is the only rule that can see it. Check that the CronJob exists, is not suspended, and that its last Job completed.
+        summary: CronJob backup/daily has not succeeded within 26h
+- name: a suspended CronJob, never successful or stale, does not fire
+  interval: 1m
+  input_series:
+  - series: kube_cronjob_created{k8s_cluster_name="a",namespace="backup",cronjob="daily"}
+    values: 946500000x30
+  - series: kube_cronjob_spec_suspend{k8s_cluster_name="a",namespace="backup",cronjob="daily"}
+    values: 1x30
+  - series: kube_cronjob_created{k8s_cluster_name="a",namespace="backup",cronjob="weekly"}
+    values: 946500000x30
+  - series: kube_cronjob_status_last_successful_time{k8s_cluster_name="a",namespace="backup",cronjob="weekly"}
+    values: 946540800x30
+  - series: kube_cronjob_spec_suspend{k8s_cluster_name="a",namespace="backup",cronjob="weekly"}
+    values: 1x30
+  alert_rule_test:
+  - eval_time: 20m
+    groupname: platform-alerts.backups
+    alertname: CronJobNotSucceeding
+    exp_alerts: []
+- name: 'no kube_cronjob_spec_suspend series at all: the never-successful CronJob still fires'
+  interval: 1m
+  input_series:
+  - series: kube_cronjob_created{k8s_cluster_name="a",namespace="backup",cronjob="daily"}
+    values: 946500000x30
+  alert_rule_test:
+  - eval_time: 20m
+    groupname: platform-alerts.backups
+    alertname: CronJobNotSucceeding
+    exp_alerts:
+    - exp_labels:
+        severity: critical
+        k8s_cluster_name: a
+        namespace: backup
+        cronjob: daily
+      exp_annotations:
+        description: No successful run in 26h, or none at all in the 26h since it was created. A job that has stopped being scheduled, or never started, produces no failures at all, so this is the only rule that can see it. Check that the CronJob exists, is not suspended, and that its last Job completed.
+        summary: CronJob backup/daily has not succeeded within 26h
+- name: 'two kube-state-metrics replicas: one alert per CronJob, never-successful and stale alike'
+  interval: 1m
+  input_series:
+  - series: kube_cronjob_created{k8s_cluster_name="a",namespace="backup",cronjob="daily",instance="one"}
+    values: 946500000x30
+  - series: kube_cronjob_created{k8s_cluster_name="a",namespace="backup",cronjob="daily",instance="two"}
+    values: 946500000x30
+  - series: kube_cronjob_spec_suspend{k8s_cluster_name="a",namespace="backup",cronjob="daily",instance="one"}
+    values: '0x30'
+  - series: kube_cronjob_spec_suspend{k8s_cluster_name="a",namespace="backup",cronjob="daily",instance="two"}
+    values: '0x30'
+  - series: kube_cronjob_created{k8s_cluster_name="a",namespace="backup",cronjob="hourly",instance="one"}
+    values: 946500000x30
+  - series: kube_cronjob_created{k8s_cluster_name="a",namespace="backup",cronjob="hourly",instance="two"}
+    values: 946500000x30
+  - series: kube_cronjob_status_last_successful_time{k8s_cluster_name="a",namespace="backup",cronjob="hourly",instance="one"}
+    values: 946576800x30
+  - series: kube_cronjob_status_last_successful_time{k8s_cluster_name="a",namespace="backup",cronjob="hourly",instance="two"}
+    values: 946576860x30
+  - series: kube_cronjob_spec_suspend{k8s_cluster_name="a",namespace="backup",cronjob="hourly",instance="one"}
+    values: '0x30'
+  - series: kube_cronjob_spec_suspend{k8s_cluster_name="a",namespace="backup",cronjob="hourly",instance="two"}
+    values: '0x30'
+  alert_rule_test:
+  - eval_time: 20m
+    groupname: platform-alerts.backups
+    alertname: CronJobNotSucceeding
+    exp_alerts:
+    - exp_labels:
+        severity: critical
+        k8s_cluster_name: a
+        namespace: backup
+        cronjob: daily
+      exp_annotations:
+        description: No successful run in 26h, or none at all in the 26h since it was created. A job that has stopped being scheduled, or never started, produces no failures at all, so this is the only rule that can see it. Check that the CronJob exists, is not suspended, and that its last Job completed.
+        summary: CronJob backup/daily has not succeeded within 26h
+    - exp_labels:
+        severity: critical
+        k8s_cluster_name: a
+        namespace: backup
+        cronjob: hourly
+      exp_annotations:
+        description: No successful run in 26h, or none at all in the 26h since it was created. A job that has stopped being scheduled, or never started, produces no failures at all, so this is the only rule that can see it. Check that the CronJob exists, is not suspended, and that its last Job completed.
+        summary: CronJob backup/hourly has not succeeded within 26h
+- name: 'two kube-state-metrics replicas of a healthy CronJob: silent'
+  interval: 1m
+  input_series:
+  - series: kube_cronjob_created{k8s_cluster_name="a",namespace="backup",cronjob="daily",instance="one"}
+    values: 946500000x30
+  - series: kube_cronjob_created{k8s_cluster_name="a",namespace="backup",cronjob="daily",instance="two"}
+    values: 946500000x30
+  - series: kube_cronjob_status_last_successful_time{k8s_cluster_name="a",namespace="backup",cronjob="daily",instance="one"}
+    values: 946681200x30
+  - series: kube_cronjob_status_last_successful_time{k8s_cluster_name="a",namespace="backup",cronjob="daily",instance="two"}
+    values: 946681140x30
+  alert_rule_test:
+  - eval_time: 20m
+    groupname: platform-alerts.backups
+    alertname: CronJobNotSucceeding
+    exp_alerts: []
+- name: the same CronJob name in two clusters stays two objects
+  interval: 1m
+  input_series:
+  - series: kube_cronjob_created{k8s_cluster_name="a",namespace="backup",cronjob="daily"}
+    values: 946500000x30
+  - series: kube_cronjob_created{k8s_cluster_name="b",namespace="backup",cronjob="daily"}
+    values: 946500000x30
+  - series: kube_cronjob_status_last_successful_time{k8s_cluster_name="b",namespace="backup",cronjob="daily"}
+    values: 946681200x30
+  alert_rule_test:
+  - eval_time: 20m
+    groupname: platform-alerts.backups
+    alertname: CronJobNotSucceeding
+    exp_alerts:
+    - exp_labels:
+        severity: critical
+        k8s_cluster_name: a
+        namespace: backup
+        cronjob: daily
+      exp_annotations:
+        description: No successful run in 26h, or none at all in the 26h since it was created. A job that has stopped being scheduled, or never started, produces no failures at all, so this is the only rule that can see it. Check that the CronJob exists, is not suspended, and that its last Job completed.
+        summary: CronJob backup/daily has not succeeded within 26h

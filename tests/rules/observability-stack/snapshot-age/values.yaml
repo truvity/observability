@@ -1,0 +1,19 @@
+# All three store backups on, so all three *StoreSnapshotOlderThanWindow
+# rules render (metrics maxAge 150m, logs and traces 2h, for 30m).
+global:
+  cluster:
+    dnsDomain: cluster.example.
+notifications:
+  externalUrl: https://grafana.example
+  slack:
+    workspaces:
+      - {name: acme, appTokenSecret: {name: example-slack-bot, key: token}}
+  severities:
+    critical: {receiver: slack, channel: "#alerts-critical"}
+    warning: {receiver: slack, channel: "#alerts"}
+backup:
+  enabled: true
+  destination: s3://example-backups/observability
+  credentialsSecret: example-backup-credentials
+  traces:
+    enabled: true

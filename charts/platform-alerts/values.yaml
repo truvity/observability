@@ -113,10 +113,23 @@ groups:
     # not to be succeeding: its schedule plus enough slack that a slow run
     # or a retry does not page. 26h suits a daily job.
     maxSuccessAge: 26h
+    # -- How long a CronJob that has NEVER succeeded may exist before
+    # `CronJobNotSucceeding` fires for it, measured from its creation
+    # (`kube_cronjob_created`). kube-state-metrics emits no last-success
+    # series at all until the first success, so without this a backup
+    # that never once ran was silent forever. Empty (the default) uses
+    # `maxSuccessAge`. It must fit the CronJob's real schedule: a weekly
+    # job created on Monday first runs up to a week later, so give
+    # long-cadence jobs their own value or `excludeCronjobs` them, rather
+    # than letting them inherit a daily grace.
+    firstRunGrace: ""
     severity: critical
-    # -- A Job that has failed at all. Separate from the age rule because a
-    # job that fails loudly and a job that vanishes quietly are different
-    # failures and often have different owners.
+    # -- Severity of `BackupJobFailed`: the newest Job of a CronJob reached
+    # its terminal Failed condition (`kube_job_failed{condition="true"}`).
+    # A failed pod that a retry then replaced is not a failed Job. Separate
+    # from the age rule because a job that fails loudly and a job that
+    # vanishes quietly are different failures and often have different
+    # owners.
     failedSeverity: warning
     # -- Skip SUSPENDED CronJobs in both rules (0.11.0). Suspending a
     # CronJob is a decision written into its spec; before this, both
@@ -125,7 +138,7 @@ groups:
     # `kube_cronjob_spec_suspend` in a review or a dashboard instead.
     # Absent that series (an older kube-state-metrics, a trimmed
     # collector list) both rules behave exactly as before, never
-    # silently. `false` renders the 0.10.0 expressions byte for byte.
+    # silently. `false` drops the suspend clause from both rules.
     ignoreSuspended: true
     # -- Namespaces both backup rules watch, instead of the top-level
     # `namespaceSelector`. Empty inherits it. Lets an estate that narrows the

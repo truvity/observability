@@ -1,0 +1,6 @@
+# Chart defaults: clusterLabel k8s_cluster_name, groups.backups with
+# maxSuccessAge 26h (firstRunGrace inherits it), ignoreSuspended true,
+# groups.volumes with minCapacityRatio 0.5. A store is required to render.
+stores:
+  - name: metrics
+    rowsMetric: example_rows_inserted_total

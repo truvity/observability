@@ -81,15 +81,22 @@ differ between versions, and a wrong name is a rule that never fires.
 |---|---|---|---|
 | `enabled` | bool | `true` | Renders the group. |
 | `maxSuccessAge` | duration | `26h` | Age of the last successful run past which `CronJobNotSucceeding` fires. A daily job's schedule plus slack. |
+| `firstRunGrace` | duration | `""` | How long a CronJob that has NEVER succeeded may exist (from `kube_cronjob_created`) before `CronJobNotSucceeding` fires for it. kube-state-metrics emits no last-success series until the first success, so before this a backup that never once ran was silent forever. Empty uses `maxSuccessAge`. Must fit the real schedule: a weekly job first runs up to a week after it is created, so give it its own value or `excludeCronjobs` it. |
 | `severity` | enum | `critical` | Severity of `CronJobNotSucceeding`. |
-| `failedSeverity` | enum | `warning` | Severity of `BackupJobFailed`. |
-| `ignoreSuspended` | bool | `true` | 0.11.0. Both rules skip a CronJob whose `kube_cronjob_spec_suspend` is 1 — a suspended backup fired both forever. With that series absent, both behave as before rather than go silent. `false` renders the 0.10.0 expressions byte for byte. See docs/safety.md, "A suspended CronJob that pages forever". |
+| `failedSeverity` | enum | `warning` | Severity of `BackupJobFailed`: the newest Job of a CronJob reached its terminal Failed condition (`kube_job_failed{condition="true"}`). |
+| `ignoreSuspended` | bool | `true` | 0.11.0. Both rules skip a CronJob whose `kube_cronjob_spec_suspend` is 1 — a suspended backup fired both forever. With that series absent, both behave as before rather than go silent. `false` drops the suspend clause from both rules. See docs/safety.md, "A suspended CronJob that pages forever". |
 | `excludeCronjobs` | string (RE2) | `""` | Both rules skip CronJobs whose name matches this fully anchored regex (`CronJobNotSucceeding` on the `cronjob` label, `BackupJobFailed` on the `owner_name` of `kube_job_owner`, so the Jobs of an excluded CronJob drop out as well). `""` excludes nothing and renders nothing new. Why: the group has one `maxSuccessAge`, so a long-cadence CronJob (a monthly restore drill) cannot share it with daily backups, and a month-long age would hide a stopped daily backup. A drill that has its own freshness and failure rules (the restore-drill alerts of the `cnpg` group) is better excluded here. Excluding a CronJob with no rules of its own leaves it unwatched. No double quote in the value. |
 
-Alerts: `CronJobNotSucceeding`, `BackupJobFailed` (fires on the NEWEST Job
-of each CronJob only — see docs/safety.md, "A failed backup Job that
-never clears" — and only for CronJob-owned Jobs; a standalone Job never
+Alerts: `CronJobNotSucceeding` (also for a CronJob that never succeeded,
+after `firstRunGrace`), `BackupJobFailed` (fires on the NEWEST Job of each
+CronJob only — see docs/safety.md, "A failed backup Job that never
+clears" — only once that Job has FAILED, its terminal Failed condition
+True: a failed pod a retry replaced, or a retry still running, is not a
+failed backup; and only for CronJob-owned Jobs; a standalone Job never
 raises it). Neither fires for a suspended CronJob (`ignoreSuspended`).
+Both reduce every kube-state-metrics input to one series per object
+before joining, so two kube-state-metrics replicas neither duplicate nor
+break them.
 
 ### `groups.writePath`
 
@@ -1341,7 +1348,7 @@ store.
 | `selfAlerts.diskGuard.headroomFactor` / `.for` / `.severity` | number / duration / severity | `2` / `10m` / `warning` | Shared by all three stores' `*StoreDiskNearGuard` rules. `headroomFactor` mirrors `platform-alerts`' `storeLimits.headroomFactor`; refused at or below 1. `for` is minutes, not seconds: free space falls monotonically under normal operation, so a single reading under the guard is a measurement artefact, not a trend. |
 | `selfAlerts.diskGuard.metrics` / `.logs` / `.traces` (each `{freeSpaceMetric, freeSpaceLimitMetric}`) | string | `""` / `""` (all three) | **MetricStoreDiskNearGuard**, **LogStoreDiskNearGuard**, **TraceStoreDiskNearGuard** — one per store, named per store rather than one alert distinguished by a `store` label. **NOT DEFAULTED for any of the three**: `vm_free_disk_space_bytes` is absent from a measured live vmsingle despite `storage.minFreeDiskSpaceBytes` being set — a real open question, since a gauge has no obvious reason to be registered lazily the way a reason-labelled counter might be (see docs/safety.md). Renders per store only once its pair is set; one name without the other is refused. |
 | `selfAlerts.snapshotAge.for` / `.severity` | duration / severity | `30m` / `critical` | Shared by all three stores' `*StoreSnapshotOlderThanWindow` rules. The condition itself is slow-moving — a snapshot is hours old or it is not — but `kube_cronjob_status_last_successful_time` can be briefly absent from a scrape while a job is actively running; `for` is long enough that a job in flight does not page, short against each `maxAge` below so a real stale snapshot is not meaningfully delayed. |
-| `selfAlerts.snapshotAge` rules | — | — | **MetricStoreSnapshotOlderThanWindow**, **LogStoreSnapshotOlderThanWindow**, **TraceStoreSnapshotOlderThanWindow** — one per enabled `backup.<store>`, named per store the same as `diskGuard` above. Reads `kube_cronjob_status_last_successful_time` — a standard kube-state-metrics field, not a guessed one — scoped to the exact CronJob names `templates/backup.yaml` renders in this release. **Not gated behind a `metric` value**: the name itself is not in question, only whether THIS release's store carries kube-state-metrics data at all (`kube-state-metrics.enabled: false` above is deliberate — see docs/safety.md). |
+| `selfAlerts.snapshotAge` rules | — | — | **MetricStoreSnapshotOlderThanWindow**, **LogStoreSnapshotOlderThanWindow**, **TraceStoreSnapshotOlderThanWindow** — one per enabled `backup.<store>`, named per store the same as `diskGuard` above. Reads `kube_cronjob_status_last_successful_time`, falling back to `kube_cronjob_created` for a CronJob that has never succeeded (so a backup that never once ran fires once it is older than `maxAge`) — standard kube-state-metrics fields, not guessed ones — scoped to the exact CronJob names `templates/backup.yaml` renders in this release. **Not gated behind a `metric` value**: the name itself is not in question, only whether THIS release's store carries kube-state-metrics data at all (`kube-state-metrics.enabled: false` above is deliberate — see docs/safety.md). |
 | `selfAlerts.snapshotAge.metrics.maxAge` / `.logs.maxAge` / `.traces.maxAge` | duration | `150m` / `2h` / `2h` | The matching `backup.<store>.schedule` plus slack — stated here rather than derived from the cron expression, the same doctrine as `platform-alerts`' `groups.backups.maxSuccessAge`. Update it if you change the schedule; the two are not derived from one another. |
 | `selfAlerts.writer.bufferMetric` / `.for` / `.severity` | string / duration / severity | `""` / `10m` / `critical` | **WriterBufferGrowing**: read as vmalert's own `remoteWrite` path (`templates/vmalert.yaml` sets one on both alerters), generic across writers on purpose. Fires on the buffer's own rate of change (`deriv(...) > 0`) rather than a fixed byte threshold — no magnitude this chart could state generically, and a buffer growing at all is already the failure. **NOT DEFAULTED.** |
 | `selfAlerts.writer.droppedPacketsMetric` | string | `""` | **WriterDroppingPackets**, same `writer` block, summed `by (url)`. **NOT DEFAULTED.** |
@@ -2016,7 +2023,7 @@ use or not.
 | `metrics.scrape.kubeStateMetricsDrop.extraPatternKeepMetrics[]` | list | `[]` | Added to `patternKeepMetrics` rather than replacing it. |
 | `metrics.scrape.kubeStateMetricsDrop.ephemeralJobs.enabled` | bool | `false` | **Opt-in**, no change to the render while false. Drops the kube-state-metrics series of short-lived Jobs (for example CronJobs that run every few minutes). Enabled with an empty `namePattern`, or a `namePattern` with `enabled: false`, is refused. |
 | `metrics.scrape.kubeStateMetricsDrop.ephemeralJobs.namePattern` | string | `""` | Regular expression over Job (or CronJob) names, written without `^`/`$` (the chart anchors it; an anchored or unparseable pattern is refused). Every `kube_pod_*` series whose `pod` matches `(<pattern>)-.*` is dropped; of the `kube_job_*` series whose `job_name` matches `<pattern>` or `<pattern>-*` only `keepMetrics` are stored. |
-| `metrics.scrape.kubeStateMetricsDrop.ephemeralJobs.keepMetrics[]` | list | `[kube_job_created, kube_job_owner, kube_job_status_failed]` | The `kube_job_*` names kept for a matched Job: what platform-alerts' `BackupJobFailed` reads (the only rule or dashboard that reads any `kube_job_*` series). `[]` keeps NO Job series for the matched Jobs, which is right for Jobs that are not backups, such as a janitor CronJob; see "`keepMetrics: []`" below. |
+| `metrics.scrape.kubeStateMetricsDrop.ephemeralJobs.keepMetrics[]` | list | `[kube_job_created, kube_job_owner, kube_job_failed, kube_job_status_failed]` | The `kube_job_*` names kept for a matched Job: what platform-alerts' `BackupJobFailed` reads (`kube_job_failed` since it reads the Job's terminal Failed condition; a list set before that must add it) (the only rule or dashboard that reads any `kube_job_*` series). `[]` keeps NO Job series for the matched Jobs, which is right for Jobs that are not backups, such as a janitor CronJob; see "`keepMetrics: []`" below. |
 | `metrics.scrape.collapse.namespaces[]` | list of regexes | `[]` | **Opt-in**, off while every collapse list is empty (no render change). Namespaces whose pods are short-lived (for example `arc-runners-.*`; anchored, written without `^`/`$`, an anchored one is refused). The `container_*` and `kube_pod_*` series of these namespaces lose `metrics.scrape.collapse.podDropLabels` and merge into one series per (namespace, container, metric, remaining labels) by stream aggregation. See "Collapsing short-lived pods and nodes" below. |
 | `metrics.scrape.collapse.nodeSelectorLabel` | string | `""` | The node label KEY that names the pool, for example `karpenter.sh/nodepool`. Set with `nodeValues` or not at all (one without the other is refused). |
 | `metrics.scrape.collapse.nodeValues[]` | list | `[]` | The pools whose nodes are short-lived (for example a CI pool). The kubelet and cadvisor targets of a node in one are stamped `nodepool="<value>"`, and their node-level series (no `pod` label; not `up`, not `scrape_*`) lose `node` and `instance` and merge into one per pool. |
@@ -2068,14 +2075,14 @@ are exported by the Argo CD metrics endpoints, whose `ServiceMonitor` or
 **`ephemeralJobs.keepMetrics: []`.** `BackupJobFailed` is the only rule or
 dashboard here that reads any `kube_job_*` series, and only for the Jobs of a
 CronJob in its `namespaceSelector` (`kube_job_created`, `kube_job_owner`,
-`kube_job_status_failed`). Housekeeping CronJobs that are not backups (a
+`kube_job_failed`, plus `kube_job_status_failed` for anything else that reads it). Housekeeping CronJobs that are not backups (a
 janitor that runs every few minutes) need none of them, and, if they sit in
 that namespace selector, a failed run would be reported as a failed backup.
 With `keepMetrics: []` no `kube_job_*` series is stored for the matched Jobs at
 all, and the alert has nothing to say about them. `CronJobNotSucceeding` reads
 `kube_cronjob_*`, which is not touched, so a janitor that stops being
 scheduled or stops succeeding is still caught. Keep the three names for any
-matched CronJob a backup alert must watch. Separate `namePattern`s are not
+matched CronJob a backup alert must watch (`kube_job_failed` among them). Separate `namePattern`s are not
 possible: one pattern, one keep list; match the janitors only, and leave the
 backup CronJobs out of the pattern.
 

@@ -1,0 +1,114 @@
+
+# VolumeSmallerThanClaimed (#510): the requested size is deduplicated per
+# claim before the join; every kubelet mount keeps its own identity.
+rule_files:
+- rules.yaml
+evaluation_interval: 1m
+tests:
+- name: '#510 reproducer: a healthy PVC with duplicate kube-state-metrics reporters is silent (no duplicate-series error)'
+  interval: 1m
+  input_series:
+  - series: kubelet_volume_stats_capacity_bytes{k8s_cluster_name="a",namespace="app",persistentvolumeclaim="data"}
+    values: 100x30
+  - series: kube_persistentvolumeclaim_resource_requests_storage_bytes{k8s_cluster_name="a",namespace="app",persistentvolumeclaim="data",instance="one"}
+    values: 100x30
+  - series: kube_persistentvolumeclaim_resource_requests_storage_bytes{k8s_cluster_name="a",namespace="app",persistentvolumeclaim="data",instance="two"}
+    values: 100x30
+  alert_rule_test:
+  - eval_time: 20m
+    groupname: platform-alerts.volumes
+    alertname: VolumeSmallerThanClaimed
+    exp_alerts: []
+- name: 'an undersized mount with duplicate reporters that briefly disagree: one alert'
+  interval: 1m
+  input_series:
+  - series: kubelet_volume_stats_capacity_bytes{k8s_cluster_name="a",namespace="app",persistentvolumeclaim="data",node="n1"}
+    values: 107374182x30
+  - series: kube_persistentvolumeclaim_resource_requests_storage_bytes{k8s_cluster_name="a",namespace="app",persistentvolumeclaim="data",instance="one"}
+    values: 10737418240x30
+  - series: kube_persistentvolumeclaim_resource_requests_storage_bytes{k8s_cluster_name="a",namespace="app",persistentvolumeclaim="data",instance="two"}
+    values: 10737418241x30
+  alert_rule_test:
+  - eval_time: 20m
+    groupname: platform-alerts.volumes
+    alertname: VolumeSmallerThanClaimed
+    exp_alerts:
+    - exp_labels:
+        severity: critical
+        k8s_cluster_name: a
+        namespace: app
+        persistentvolumeclaim: data
+        node: n1
+      exp_annotations:
+        description: The mounted filesystem is under 0.5 of the claim. The volume is probably not mounted at all and the pod is writing to the node's root filesystem. Data written since it started is not on the volume.
+        summary: PVC app/data is mounted on a filesystem far smaller than it claimed
+- name: one reporter and two identical reporters give the same result
+  interval: 1m
+  input_series:
+  - series: kubelet_volume_stats_capacity_bytes{k8s_cluster_name="a",namespace="app",persistentvolumeclaim="data",node="n1"}
+    values: 107374182x30
+  - series: kube_persistentvolumeclaim_resource_requests_storage_bytes{k8s_cluster_name="a",namespace="app",persistentvolumeclaim="data"}
+    values: 10737418240x30
+  alert_rule_test:
+  - eval_time: 20m
+    groupname: platform-alerts.volumes
+    alertname: VolumeSmallerThanClaimed
+    exp_alerts:
+    - exp_labels:
+        severity: critical
+        k8s_cluster_name: a
+        namespace: app
+        persistentvolumeclaim: data
+        node: n1
+      exp_annotations:
+        description: The mounted filesystem is under 0.5 of the claim. The volume is probably not mounted at all and the pod is writing to the node's root filesystem. Data written since it started is not on the volume.
+        summary: PVC app/data is mounted on a filesystem far smaller than it claimed
+- name: 'a ReadWriteMany claim mounted on two nodes: each mount is judged on its own'
+  interval: 1m
+  input_series:
+  - series: kubelet_volume_stats_capacity_bytes{k8s_cluster_name="a",namespace="app",persistentvolumeclaim="data",node="n1"}
+    values: 10415295692x30
+  - series: kubelet_volume_stats_capacity_bytes{k8s_cluster_name="a",namespace="app",persistentvolumeclaim="data",node="n2"}
+    values: 107374182x30
+  - series: kube_persistentvolumeclaim_resource_requests_storage_bytes{k8s_cluster_name="a",namespace="app",persistentvolumeclaim="data",instance="one"}
+    values: 10737418240x30
+  - series: kube_persistentvolumeclaim_resource_requests_storage_bytes{k8s_cluster_name="a",namespace="app",persistentvolumeclaim="data",instance="two"}
+    values: 10737418240x30
+  alert_rule_test:
+  - eval_time: 20m
+    groupname: platform-alerts.volumes
+    alertname: VolumeSmallerThanClaimed
+    exp_alerts:
+    - exp_labels:
+        severity: critical
+        k8s_cluster_name: a
+        namespace: app
+        persistentvolumeclaim: data
+        node: n2
+      exp_annotations:
+        description: The mounted filesystem is under 0.5 of the claim. The volume is probably not mounted at all and the pod is writing to the node's root filesystem. Data written since it started is not on the volume.
+        summary: PVC app/data is mounted on a filesystem far smaller than it claimed
+- name: the same claim name in two clusters stays two objects
+  interval: 1m
+  input_series:
+  - series: kubelet_volume_stats_capacity_bytes{k8s_cluster_name="a",namespace="app",persistentvolumeclaim="data"}
+    values: 107374182x30
+  - series: kube_persistentvolumeclaim_resource_requests_storage_bytes{k8s_cluster_name="a",namespace="app",persistentvolumeclaim="data"}
+    values: 10737418240x30
+  - series: kubelet_volume_stats_capacity_bytes{k8s_cluster_name="b",namespace="app",persistentvolumeclaim="data"}
+    values: 10415295692x30
+  - series: kube_persistentvolumeclaim_resource_requests_storage_bytes{k8s_cluster_name="b",namespace="app",persistentvolumeclaim="data"}
+    values: 10737418240x30
+  alert_rule_test:
+  - eval_time: 20m
+    groupname: platform-alerts.volumes
+    alertname: VolumeSmallerThanClaimed
+    exp_alerts:
+    - exp_labels:
+        severity: critical
+        k8s_cluster_name: a
+        namespace: app
+        persistentvolumeclaim: data
+      exp_annotations:
+        description: The mounted filesystem is under 0.5 of the claim. The volume is probably not mounted at all and the pod is writing to the node's root filesystem. Data written since it started is not on the volume.
+        summary: PVC app/data is mounted on a filesystem far smaller than it claimed

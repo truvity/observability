@@ -14,7 +14,8 @@
       "version": "26",
       "disable_plugin": true
     },
-    "yarn-berry": "4.14.1"
+    "yarn-berry": "4.14.1",
+    "victoriametrics": "1.152.0"
   },
   "env": {},
   "shell": {
