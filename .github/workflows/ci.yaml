@@ -37,7 +37,7 @@ jobs:
       # job summary, and fails this job when a rule fails.
       policy-conformance: true
       policy-conformance-strict: true
-      recipes: '["lint", "test", "portal", "leak-canary", "dashboard-lint", "rulecheck", "apply", "reconcile", "statusbox-ec2"]'
+      recipes: '["lint", "test", "leak-canary", "dashboard-lint", "rulecheck", "apply", "reconcile", "statusbox-ec2"]'
 
   # The per-cluster coverage report (the commands of `just rulecheck-coverage`, run directly so the job installs no `just`): which rule
   # groups and rules each rendered configuration leaves off. Its own job
