@@ -94,9 +94,10 @@ The chart renders from this an Alertmanager configuration with:
   0.11.0: `groupBy`);
 - `group_wait: 30s`, `group_interval: 5m`, `repeat_interval: 4h` as the
   defaults, each a value;
-- an inhibit rule so a `critical` on a cluster + namespace silences the
-  `warning` on the same pair (`inhibit`, a value since 0.11.0 — see
-  "Inhibition" below), and a rule that `Watchdog` inhibits
+- an inhibit rule so a `critical` silences the `warning` of the same
+  condition on the same resource, and nothing else (`inhibit` — see
+  "Inhibition" below; the broader namespace-wide rule is an opt-in
+  estate policy, `inhibit.namespaceWide`), and a rule that `Watchdog` inhibits
   nothing and is routed only by `deadman` (below);
 - one Slack receiver per distinct (workspace, channel), posting with the
   workspace's bot token ("Slack", below);
@@ -134,7 +135,7 @@ token is a token in git.
 | `repeat_interval` on the deadman route longer than the far end's heartbeat | the far end alerts on healthy silence |
 | `notifications.mode` outside `route` or `evaluate-only` | an unknown mode, refused by the schema rather than falling back to a guess |
 | `notifications.mode: evaluate-only` with `alertmanager.enabled` true, or a receiver, severity, route, `also` bridge, `catchAll` or `drop` configured, or `alertmanager.notifierUrl` set | a channel or an Alertmanager configured beside a mode that mutes vmalert, which looks wired up and is never reached |
-| `inhibit.equal` empty (schema) | any critical would mute every warning |
+| `inhibit.equal` or `inhibit.namespaceWide.equal` empty (schema) | any critical would mute every warning |
 | a `drop` entry with no key (schema) | an empty matcher matches, and drops, every alert |
 | a `groupByRoutes` entry with an empty `match` or `groupBy` (schema), or two entries with the same `match` | an empty match regroups every alert; an empty `groupBy` is Alertmanager's default, not a decision; the second of two equal matches is never reached |
 | an `inhibit.rules` entry with an empty matcher list or `equal` (schema), or an `equal` label no source matcher constrains | any source would mute every target; a label missing on both alerts is "equal" |
@@ -648,14 +649,42 @@ and a summary of `disk <90% & rising_fast` arrives as
 
 ## Inhibition
 
-One rule: a `critical` silences a `warning` whose values are equal for
-every label in `notifications.inhibit.equal` (default
-`[k8s_cluster_name, k8s_namespace_name]`).
+**The default is same-incident.** One built-in rule: a `critical`
+silences only the `warning` of the SAME condition on the SAME resource —
+the two alerts carry equal, non-empty `alert_family` and
+`alert_resource` labels, and equal values for every label in
+`notifications.inhibit.equal` (default `[k8s_cluster_name]`). A critical
+never silences an unrelated warning, even in the same namespace: a
+database outage does not hide a certificate that is about to expire.
+
+| label | what it is | example |
+|---|---|---|
+| `alert_family` | the condition, the same on the critical and the warning rule of one pair | `EnvoyRoute5xxRatio` (for `EnvoyRoute5xxRatioHigh` and `…Critical`) |
+| `alert_resource` | the affected object, usually a vmalert template over the series' labels | `{{ $labels.envoy_cluster_name }}` |
+
+An alert that lacks either label is never part of a pair: both are
+guarded with `=~ ".+"` on the source, whatever `requireLabels` says, and
+`equal` then requires the warning to carry the same non-empty values. So
+a critical for resource A cannot silence a warning for resource B, and a
+missing identity label never widens the rule.
+
+`platform-alerts` sets both labels on its own critical/warning pairs:
+`NodeMemoryPressureHigh`/`Critical` (per `node`),
+`EnvoyRoute5xxRatioHigh`/`Critical` and
+`EnvoyRouteP99LatencyHigh`/`Critical` (per `envoy_cluster_name`), and
+`CertificateExpiringSoon`/`CertificateExpiryCritical` (per
+`exported_namespace/name`). A rule of your own opts in by setting both on
+each severity of the pair; build `alert_resource` so it renders empty when
+a part is missing (`{{ if and $labels.a $labels.b }}{{ $labels.a }}/{{
+$labels.b }}{{ end }}`), since `"/"` would be a non-empty identity shared
+by everything. A vendored upstream rule (`groups.upstream`) carries
+upstream's labels only; give a pair of them identity labels with
+`groups.upstream.<group>.override.<rule>.labels`.
 
 **The hazard.** Alertmanager compares a label that is missing on both
 alerts as EQUAL. An alert that carries none of the `equal` labels
 therefore matches every other alert that carries none of them, and one
-such `critical` mutes every such `warning` in the install — with
+such `critical` would mute every such `warning` in the install — with
 nothing anywhere saying so. It is easy to hit: an estate whose alerts
 carry `namespace` rather than `k8s_namespace_name` hits it on every
 alert, and a rule that aggregates `by (namespace, …)` drops
@@ -663,20 +692,20 @@ alert, and a rule that aggregates `by (namespace, …)` drops
 it.
 
 **The guard (0.11.0, on by default).** `inhibit.requireLabels: true`
-renders a source matcher `<label> =~ ".+"` for every `equal` label: a
-critical that does not carry them inhibits nothing, and `equal` then
-requires the warning to carry the same non-empty values. It errs loud —
-a warning the unguarded rule muted by accident now arrives — which is
-why it is the default rather than documentation alone: this chart's own
-`platform-alerts` hit the hazard on a default install.
-`CronJobNotSucceeding` (critical) and `BackupJobFailed` (warning)
-aggregate `by (namespace, …)`, which drops `k8s_namespace_name`, so one
-CronJob not succeeding muted every failed backup Job's warning on its
-cluster. `requireLabels: false` renders the 0.10.0 rule byte for byte.
+renders a source matcher `<label> =~ ".+"` for every `equal` label (and
+every `namespaceWide.equal` label): a critical that does not carry them
+inhibits nothing. It errs loud — a warning an unguarded rule muted by
+accident now arrives — which is why it is the default rather than
+documentation alone: this chart's own `platform-alerts` hit the hazard on
+a default install. `CronJobNotSucceeding` (critical) and
+`BackupJobFailed` (warning) aggregate `by (namespace, …)`, which drops
+`k8s_namespace_name`, so one CronJob not succeeding muted every failed
+backup Job's warning on its cluster. `requireLabels: false` drops these
+guards; the `alert_family` and `alert_resource` guards stay.
 
-Beyond the guard, name labels your alerts actually carry
-(`inhibit.equal`, and `groupBy` for the same reason), or turn the rule
-off (`inhibit.enabled: false`). `groupBy` has the milder form of the same
+Name scope labels your alerts actually carry (`inhibit.equal`, and
+`groupBy` for the same reason), or turn the rule off
+(`inhibit.enabled: false`). `groupBy` has the milder form of the same
 trap: a label no alert carries groups every alert together into one
 notification.
 
@@ -687,16 +716,42 @@ notifications:
     equal: [namespace]
 ```
 
+### Estate policy: `inhibit.namespaceWide` (off by default)
+
+Before the same-incident rule, the built-in rule was broader: ANY
+`critical` silenced EVERY `warning` with the same `k8s_cluster_name` and
+`k8s_namespace_name`. That is not deduplication of one incident's two
+severities. It is a policy — "while this namespace pages, hold its other
+warnings" — and it hides warnings that need a different action, for as
+long as the unrelated critical fires. It is still available, renamed so
+it says what it does, and off:
+
+```yaml
+notifications:
+  inhibit:
+    namespaceWide:
+      enabled: true
+      # equal: [k8s_cluster_name, k8s_namespace_name]   # the default
+```
+
+It renders the old rule unchanged (guarded by `requireLabels` like the
+others), after the same-incident rule. An estate that relied on the old
+default and wants to keep it sets `namespaceWide.enabled: true`; one that
+had set `inhibit.equal` for the old rule moves that list to
+`namespaceWide.equal`.
+
 ### More rules: `inhibit.rules`
 
 `notifications.inhibit.rules` adds the estate's own rules after the
-built-in one (`inhibit.enabled: false` turns only the built-in one off).
-Each entry is `{sourceMatchers, targetMatchers, equal}`; the matchers are
-Alertmanager matcher strings, so a regular expression is
+built-in ones (`inhibit.enabled: false` and `namespaceWide.enabled` do
+not touch them). Each entry is `{sourceMatchers, targetMatchers, equal}`;
+the matchers are Alertmanager matcher strings, so a regular expression is
 `alertname =~ "A|B"`. While a source alert fires, a target alert with
 the same value for every `equal` label is not notified. The use is a
-dependent signal: a freshness check that goes stale because the service
-it watches is down says nothing the outage alert has not said.
+known causal relationship, a dependent signal: a freshness check that
+goes stale because the service it watches is down says nothing the
+outage alert has not said. Scope each one as narrowly as the cause:
+name the source and target alerts, not a severity.
 
 **The hazard applies to every entry, and `requireLabels` does not reach
 them.** The chart refuses an `equal` label that no source matcher

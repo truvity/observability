@@ -547,37 +547,60 @@ notifications:
     # -- What an alert with no claimed namespace gets. Empty: those stay
     # without an owner.
     default: ""
-  # -- The one inhibit rule: a `critical` silences a `warning` that has
-  # the same value for every label in `equal`, so a project already paged
-  # for the loud version is not also sent the quiet one.
+  # -- The built-in inhibit rules. By default ONE rule, same-incident: a
+  # `critical` silences only the `warning` of the SAME condition on the
+  # SAME resource — the two alerts carry the same `alert_family` and
+  # `alert_resource` labels (and the same value for every label in
+  # `equal`). A critical never silences an unrelated warning, even in the
+  # same namespace. An alert without `alert_family` or `alert_resource`
+  # is never inhibited by it: those two are always guarded (`=~ ".+"`).
+  # `platform-alerts` sets both on its own critical/warning pairs; a rule
+  # of your own opts in by setting both (docs/notifications.md,
+  # "Inhibition").
   #
   # THE HAZARD: Alertmanager treats a label missing on both alerts as
   # EQUAL. An alert that carries none of the `equal` labels therefore
   # "matches" every other alert that carries none of them — a single
-  # such critical mutes every such warning in the install, and nothing
-  # reports it. Name labels your alerts actually carry, or turn the rule
-  # off. See docs/notifications.md, "Inhibition".
+  # such critical would mute every such warning in the install, and
+  # nothing reports it. Name labels your alerts actually carry, or turn
+  # the rule off. See docs/notifications.md, "Inhibition".
   inhibit:
+    # -- The same-incident rule above. `false` turns off only it, not
+    # `namespaceWide` and not `rules`.
     enabled: true
-    # -- Never empty: an inhibit rule with no `equal` lets ANY critical
-    # mute EVERY warning.
+    # -- Scope labels of the same-incident rule, compared in addition to
+    # `alert_family` and `alert_resource`. Never empty. Before the same-incident rule
+    # this was the whole rule (`[k8s_cluster_name, k8s_namespace_name]`);
+    # that broad rule is now `namespaceWide`.
     equal:
       - k8s_cluster_name
-      - k8s_namespace_name
     # -- The guard against THE HAZARD above (0.11.0): a source matcher
-    # `<label> =~ ".+"` for every label in `equal`, so a critical that
-    # does not carry them inhibits nothing, rather than every warning
-    # that does not carry them either. On by default because it errs
-    # LOUD: a warning the old rule muted by accident now arrives. Before
-    # it, this chart's own `platform-alerts` hit the hazard on a default
-    # install — `CronJobNotSucceeding` (critical) and `BackupJobFailed`
-    # (warning) aggregate `by (namespace, …)`, which drops
-    # `k8s_namespace_name`, so one CronJob not succeeding muted every
-    # failed backup Job's warning on its cluster. `false` renders the
-    # 0.10.0 rule byte for byte.
+    # `<label> =~ ".+"` for every label in `equal` (and in
+    # `namespaceWide.equal`), so a critical that does not carry them
+    # inhibits nothing, rather than every warning that does not carry
+    # them either. On by default because it errs LOUD. Before it, this
+    # chart's own `platform-alerts` hit the hazard on a default install —
+    # `CronJobNotSucceeding` (critical) and `BackupJobFailed` (warning)
+    # aggregate `by (namespace, …)`, which drops `k8s_namespace_name`, so
+    # one CronJob not succeeding muted every failed backup Job's warning
+    # on its cluster. `false` drops these guards; the `alert_family` and
+    # `alert_resource` guards of the same-incident rule stay.
     requireLabels: true
-    # -- Further inhibit rules, after the built-in one above (which
-    # `enabled: false` turns off without touching these). Each entry is
+    # -- An ESTATE POLICY, off by default: ANY `critical` silences EVERY
+    # `warning` with the same value for each label in `equal` — by
+    # default every warning in the same cluster and namespace, whatever
+    # its condition or resource. This is not deduplication: an unrelated
+    # critical hides a warning that needs a different action, for as
+    # long as the critical fires. It was the default before the
+    # same-incident rule; `enabled: true` brings it back unchanged.
+    namespaceWide:
+      enabled: false
+      # -- Never empty: with no `equal`, any critical mutes every warning.
+      equal:
+        - k8s_cluster_name
+        - k8s_namespace_name
+    # -- Further inhibit rules, after the built-in ones above (which
+    # `enabled: false` and `namespaceWide.enabled` do not touch). Each entry is
     # `{sourceMatchers, targetMatchers, equal}`: Alertmanager matcher
     # strings, so a regular expression is `alertname =~ "A|B"`. While a
     # source alert fires, every target alert with the same value for each

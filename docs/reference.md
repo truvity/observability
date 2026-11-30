@@ -956,10 +956,12 @@ docs/safety.md for the failure it closes; this is the value list.
 | `notifications.repeatInterval` | duration | `4h` | |
 | `notifications.groupBy` | list | `[alertname, k8s_cluster_name, k8s_namespace_name]` | 0.11.0. The root route's `group_by`. Name the labels your alerts actually carry; a label none of them carries groups every alert together. `["..."]` groups by every label. |
 | `notifications.groupByRoutes[]` | list of maps | `[]` | 0.106.0. `{match, groupBy}`: alerts whose labels equal `match` (any label) are grouped by `groupBy` instead of the root list. A child route ahead of `routes`, with a copy of them, so receivers and mentions do not change. Two equal `match` entries are refused. See `docs/notifications.md`, "Grouping some alerts differently". |
-| `notifications.inhibit.enabled` | bool | `true` | 0.11.0. The one inhibit rule: a `critical` silences a `warning` with equal values for every label in `equal`. |
-| `notifications.inhibit.equal` | list | `[k8s_cluster_name, k8s_namespace_name]` | 0.11.0. Never empty (schema): with no `equal`, any critical mutes every warning. **A label missing on both alerts compares EQUAL** — docs/notifications.md, "Inhibition". |
-| `notifications.inhibit.requireLabels` | bool | `true` | 0.11.0, and a **default change**: renders a source matcher `<label> =~ ".+"` per `equal` label, so a critical that does not carry them inhibits nothing. `false` renders the 0.10.0 rule byte for byte. |
-| `notifications.inhibit.rules[]` | list of maps | `[]` | 0.106.0. Further inhibit rules after the built-in one: `{sourceMatchers, targetMatchers, equal}`, Alertmanager matcher strings, each list non-empty (schema). Every `equal` label needs a source matcher that constrains it (refused at render otherwise): a label missing on both alerts is equal. `inhibit.enabled: false` does not turn these off. See `docs/notifications.md`, "Inhibition". |
+| `notifications.inhibit.enabled` | bool | `true` | 0.11.0. The same-incident rule: a `critical` silences only the `warning` with equal, non-empty `alert_family` and `alert_resource` and equal values for every label in `equal` — never an unrelated warning in the same namespace. Until the same-incident rule this was the namespace-wide rule, now `namespaceWide`. See `docs/notifications.md`, "Inhibition". |
+| `notifications.inhibit.equal` | list | `[k8s_cluster_name]` | 0.11.0. Scope labels of the same-incident rule, beside `alert_family` and `alert_resource`. Never empty (schema). **A label missing on both alerts compares EQUAL** — docs/notifications.md, "Inhibition". Was `[k8s_cluster_name, k8s_namespace_name]` when it keyed the namespace-wide rule. |
+| `notifications.inhibit.requireLabels` | bool | `true` | 0.11.0, and a **default change**: renders a source matcher `<label> =~ ".+"` per `equal` and `namespaceWide.equal` label, so a critical that does not carry them inhibits nothing. `false` drops those guards; `alert_family` and `alert_resource` stay guarded. |
+| `notifications.inhibit.namespaceWide.enabled` | bool | `false` | An estate policy, **not** deduplication: ANY `critical` silences EVERY `warning` with equal `namespaceWide.equal` labels, whatever its condition or resource. The built-in default before the same-incident rule; `true` renders that rule unchanged, after the same-incident one. |
+| `notifications.inhibit.namespaceWide.equal` | list | `[k8s_cluster_name, k8s_namespace_name]` | Labels of the namespace-wide rule. Never empty (schema). |
+| `notifications.inhibit.rules[]` | list of maps | `[]` | 0.106.0. Further inhibit rules after the built-in ones: `{sourceMatchers, targetMatchers, equal}`, Alertmanager matcher strings, each list non-empty (schema). Every `equal` label needs a source matcher that constrains it (refused at render otherwise): a label missing on both alerts is equal. `inhibit.enabled: false` and `namespaceWide` do not turn these off. See `docs/notifications.md`, "Inhibition". |
 | `notifications.drop[]` | list of maps | `[]` | 0.11.0. Exact-match matchers routed to the null receiver ahead of every other route — an alert the estate will never act on. Each entry needs at least one key (schema): an empty one matches everything. |
 | `notifications.catchAll` | severity target | unset | 0.11.0. Where an alert lands when no tier claimed it — `info`, no `severity`, or a tier `severities` leaves out — as the fallback of every node in the primary tree. Same shape and receiver kinds as a `severities` entry. Set, `severities.critical`/`.warning` are no longer required; and with no `alertmanager.watchdog.secretName`, `Watchdog` is routed to nobody so the heartbeat does not arrive here every `repeatInterval`. Refused under `mode: evaluate-only`. |
 | `notifications.slack.workspaces[]` | `{name, appTokenSecret: {name, key}}` | unset | **Replaces `slack.webhookSecret` (BREAKING; a leftover `webhookSecret` is refused with this migration).** One Slack app per workspace: `appTokenSecret` names an EXISTING Secret holding the bot token (`xoxb-...`), mounted at `/etc/alertmanager/notifications-slack-<name>` and read with Alertmanager's `app_token_file` (v0.30.0 or later; the pinned operator deploys v0.34.0) — never interpolated. A token honours `channel`; a webhook never did. `name` is lower-case alphanumerics and single hyphens (schema), unique, and half of a receiver's name: one receiver renders per distinct (workspace, channel, mention), `slack-<workspace>--<channel>` (`--<mention>` appended only when a destination sets one). |
@@ -980,8 +982,10 @@ docs/safety.md for the failure it closes; this is the value list.
 
 Until 0.11.0 the chart rendered `group_by: [alertname,
 k8s_cluster_name, k8s_namespace_name]` and the inhibit rule
-unconditionally. Both are values now, with those as their defaults, for
-an estate whose alerts carry other labels.
+unconditionally. Both are values now, for an estate whose alerts carry
+other labels. The inhibit rule's default has since narrowed to
+same-incident; the cluster + namespace rule is `inhibit.namespaceWide`,
+off by default.
 
 ### `networkPolicy`
 
@@ -1561,7 +1565,7 @@ sets all of them at once and its golden is the whole profile.
 |---|---|---|
 | Store credentials | none — mandatory; see `storeCredentials` for who needs them | — |
 | Requests equal limits, whole CPUs | `resources.policy: guaranteed` | `burstable` |
-| Grouping and inhibition on `k8s_*` | `notifications.groupBy`, `notifications.inhibit.{enabled,equal}` | the `k8s_*` labels |
+| Grouping and inhibition on `k8s_*` | `notifications.groupBy`, `notifications.inhibit.{enabled,equal,namespaceWide}` | the `k8s_*` labels; inhibition same-incident only |
 | Only `critical`/`warning` routed | `notifications.catchAll`, `notifications.drop` | unset / `[]` |
 | Telegram chat id in values | `notifications.telegram.chatIdSecret` | `chatId` |
 | Fixed backup paths | `backup.<store>.prefix`, `backup.metrics.fullPrefix` | `metrics`, `metrics-full`, `logs`, `traces` |

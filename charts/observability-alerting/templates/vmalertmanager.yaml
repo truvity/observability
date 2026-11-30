@@ -38,8 +38,13 @@ into one notification. Without `source` in routeLabels, and for any
 {{- end }}
 {{- $inhibit := $n.inhibit | default dict }}
 {{- $inhibitEnabled := ternary $inhibit.enabled true (hasKey $inhibit "enabled") }}
-{{- $inhibitEqual := $inhibit.equal | default (list "k8s_cluster_name" "k8s_namespace_name") }}
+{{- $inhibitEqual := $inhibit.equal | default (list "k8s_cluster_name") }}
 {{- $inhibitRequireLabels := ternary $inhibit.requireLabels true (hasKey $inhibit "requireLabels") }}
+{{- $inhibitIdentity := list "alert_family" "alert_resource" }}
+{{- $inhibitScope := without $inhibitEqual "alert_family" "alert_resource" }}
+{{- $namespaceWide := $inhibit.namespaceWide | default dict }}
+{{- $namespaceWideEnabled := $namespaceWide.enabled | default false }}
+{{- $namespaceWideEqual := $namespaceWide.equal | default (list "k8s_cluster_name" "k8s_namespace_name") }}
 {{- $inhibitRules := $inhibit.rules | default list }}
 {{- /*
 `notifications.groupByRoutes`: alerts that match an entry are grouped by its
@@ -513,38 +518,67 @@ spec:
             {{- end }}
       {{- end }}
     {{- /*
-    One inhibit rule: a critical on a cluster+namespace silences the
-    warning on the SAME pair, so a project already paged for the loud
-    version does not also get grouped with the quiet one. Watchdog needs
-    no rule of its own here — its own route above already keeps it out of
-    grouping, inhibition and silencing meant for a real alert.
+    The built-in inhibit rules (docs/notifications.md, "Inhibition").
+
+    Same-incident (`inhibit.enabled`, on by default): a critical silences
+    only the warning of the SAME condition on the SAME resource — equal
+    `alert_family` and `alert_resource`, plus the scope labels of
+    `inhibit.equal`. A critical never silences an unrelated warning in the
+    same namespace. Watchdog needs no rule of its own here — its own route
+    above already keeps it out of grouping, inhibition and silencing meant
+    for a real alert.
+
+    Namespace-wide (`inhibit.namespaceWide.enabled`, OFF by default): an
+    estate policy, not deduplication — any critical silences every warning
+    with equal `namespaceWide.equal` (cluster + namespace), whatever its
+    condition or resource.
 
     Alertmanager compares a label missing on BOTH alerts as equal, so
     without the `=~ ".+"` guard a critical carrying none of the `equal`
     labels muted every warning carrying none of them either — install-
     wide, silently. The guard sits on the source only: `equal` then
-    requires the target to carry the same non-empty values.
+    requires the target to carry the same non-empty values. The identity
+    labels are guarded whatever `requireLabels` says: an alert without
+    them is never part of a same-incident pair.
     */}}
-    {{- if or $inhibitEnabled $inhibitRules }}
+    {{- if or $inhibitEnabled $namespaceWideEnabled $inhibitRules }}
     inhibit_rules:
       {{- if $inhibitEnabled }}
       - source_matchers:
           - severity = "critical"
+          {{- range $l := $inhibitIdentity }}
+          - {{ $l }} =~ ".+"
+          {{- end }}
           {{- if $inhibitRequireLabels }}
-          {{- range $l := $inhibitEqual }}
+          {{- range $l := $inhibitScope }}
           - {{ $l }} =~ ".+"
           {{- end }}
           {{- end }}
         target_matchers:
           - severity = "warning"
         equal:
-          {{- range $l := $inhibitEqual }}
+          {{- range $l := concat $inhibitIdentity $inhibitScope }}
+          - {{ $l }}
+          {{- end }}
+      {{- end }}
+      {{- if $namespaceWideEnabled }}
+      - source_matchers:
+          - severity = "critical"
+          {{- if $inhibitRequireLabels }}
+          {{- range $l := $namespaceWideEqual }}
+          - {{ $l }} =~ ".+"
+          {{- end }}
+          {{- end }}
+        target_matchers:
+          - severity = "warning"
+        equal:
+          {{- range $l := $namespaceWideEqual }}
           - {{ $l }}
           {{- end }}
       {{- end }}
       {{- /*
-      notifications.inhibit.rules: the estate's own rules, after the built-in one
-      and whether or not that one is enabled. Matchers are Alertmanager matcher
+      notifications.inhibit.rules: the estate's own rules, after the built-in ones
+      and whether or not those are enabled. Matchers are Alertmanager matcher
       strings, rendered quoted so a regular expression survives.
       */}}
       {{- range $x := $inhibitRules }}

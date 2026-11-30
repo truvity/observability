@@ -1,0 +1,24 @@
+# The alerting plane of tests/cases/observability-stack/notifications-inhibit-namespace-wide: that case's values
+# (presets merged) kept to the keys this chart declares. tests/alerting_chart_test.go
+# derives the same file for every stack case and holds the objects byte-identical.
+stackReleaseName: observability-stack
+tenancy: {}
+notifications:
+  externalUrl: https://grafana.example
+  slack:
+    workspaces:
+    - name: acme
+      appTokenSecret:
+        name: example-acme-slack-bot
+        key: token
+  severities:
+    critical:
+      receiver: slack
+      channel: '#alerts'
+      mention: here
+    warning:
+      receiver: slack
+      channel: '#alerts'
+  inhibit:
+    namespaceWide:
+      enabled: true

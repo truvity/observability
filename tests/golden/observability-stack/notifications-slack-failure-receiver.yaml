@@ -2369,13 +2369,15 @@ spec:
     inhibit_rules:
       - source_matchers:
           - severity = "critical"
+          - alert_family =~ ".+"
+          - alert_resource =~ ".+"
           - k8s_cluster_name =~ ".+"
-          - k8s_namespace_name =~ ".+"
         target_matchers:
           - severity = "warning"
         equal:
+          - alert_family
+          - alert_resource
           - k8s_cluster_name
-          - k8s_namespace_name
 
 ---
 # Source: observability-stack/templates/selfalerts.yaml
