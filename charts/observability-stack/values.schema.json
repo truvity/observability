@@ -717,7 +717,7 @@
         "inhibit": {
           "type": "object",
           "additionalProperties": false,
-          "description": "The built-in inhibit rule: a critical silences a warning whose values are equal for every label in `equal`. Alertmanager compares a label missing on both alerts as EQUAL; see docs/notifications.md, \"Inhibition\". `rules` adds more.",
+          "description": "The built-in inhibit rules. `enabled` (default true): same-incident, a critical silences only the warning with equal `alert_family`, `alert_resource` and `equal` labels, never an unrelated warning. `namespaceWide` (default off): an estate policy where any critical silences every warning in the same cluster and namespace. Alertmanager compares a label missing on both alerts as EQUAL; see docs/notifications.md, \"Inhibition\". `rules` adds more.",
           "properties": {
             "enabled": {
               "type": "boolean"
@@ -725,18 +725,36 @@
             "equal": {
               "type": "array",
               "minItems": 1,
-              "description": "Never empty: an inhibit rule with no `equal` lets any critical mute every warning.",
+              "description": "Scope labels of the same-incident rule, compared in addition to `alert_family` and `alert_resource` (default `[k8s_cluster_name]`). Never empty.",
               "items": {
                 "$ref": "#/definitions/labelName"
               }
             },
             "requireLabels": {
               "type": "boolean",
-              "description": "Default true: a source matcher `<label> =~ \".+\"` for every `equal` label, so a critical without them inhibits nothing. `false` renders the 0.10.0 rule."
+              "description": "Default true: a source matcher `<label> =~ \".+\"` for every `equal` and `namespaceWide.equal` label, so a critical without them inhibits nothing. `false` drops those guards; `alert_family` and `alert_resource` stay guarded."
+            },
+            "namespaceWide": {
+              "type": "object",
+              "additionalProperties": false,
+              "description": "An estate policy, OFF by default, and not deduplication: ANY critical silences EVERY warning with equal `equal` labels (default: the same cluster and namespace), whatever its condition or resource. The default before the same-incident rule; `enabled: true` restores it.",
+              "properties": {
+                "enabled": {
+                  "type": "boolean"
+                },
+                "equal": {
+                  "type": "array",
+                  "minItems": 1,
+                  "description": "Never empty: an inhibit rule with no `equal` lets any critical mute every warning.",
+                  "items": {
+                    "$ref": "#/definitions/labelName"
+                  }
+                }
+              }
             },
             "rules": {
               "type": "array",
-              "description": "Further inhibit rules after the built-in one. Matchers are Alertmanager matcher strings. Each `equal` label needs a source matcher that constrains it (refused at render time otherwise): a label missing on both alerts is EQUAL.",
+              "description": "Further inhibit rules after the built-in ones. Matchers are Alertmanager matcher strings. Each `equal` label needs a source matcher that constrains it (refused at render time otherwise): a label missing on both alerts is EQUAL.",
               "items": {
                 "type": "object",
                 "additionalProperties": false,

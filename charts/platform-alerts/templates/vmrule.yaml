@@ -1126,7 +1126,7 @@ spec:
             ) > {{ $g.threshold }}
           for: {{ $g.for }}
           labels:
-            {{- include "platform-alerts.labels" (dict "root" $ "severity" $g.severity "omit" $omit) | nindent 12 }}
+            {{- include "platform-alerts.labels" (dict "root" $ "severity" $g.severity "omit" $omit "family" "NodeMemoryPressure" "resource" `{{ $labels.node }}`) | nindent 12 }}
           annotations:
             summary: "Node {{`{{ $labels.node }}`}} has waited for memory {{`{{ $value | humanizePercentage }}`}} of the time"
             description: >-
@@ -1149,7 +1149,7 @@ spec:
             ) > {{ $g.criticalThreshold }}
           for: {{ $g.criticalFor }}
           labels:
-            {{- include "platform-alerts.labels" (dict "root" $ "severity" $g.criticalSeverity "omit" $omit) | nindent 12 }}
+            {{- include "platform-alerts.labels" (dict "root" $ "severity" $g.criticalSeverity "omit" $omit "family" "NodeMemoryPressure" "resource" `{{ $labels.node }}`) | nindent 12 }}
           annotations:
             summary: "Node {{`{{ $labels.node }}`}} is thrashing on memory ({{`{{ $value | humanizePercentage }}`}} of the time waiting)"
             description: >-
@@ -2087,7 +2087,7 @@ spec:
             and on ({{ $c }}envoy_cluster_name) {{ $traffic }} >= {{ $g.minRequestsPerSecond }}
           for: {{ $g.for }}
           labels:
-            {{- include "platform-alerts.labels" (dict "root" $ "severity" $g.warningSeverity "omit" $omit) | nindent 12 }}
+            {{- include "platform-alerts.labels" (dict "root" $ "severity" $g.warningSeverity "omit" $omit "family" "EnvoyRoute5xxRatio" "resource" `{{ $labels.envoy_cluster_name }}`) | nindent 12 }}
           annotations:
             summary: "Route {{`{{ $labels.envoy_cluster_name }}`}} returns more than {{ $g.warningRatio }} 5xx"
             description: >-
@@ -2103,7 +2103,7 @@ spec:
             and on ({{ $c }}envoy_cluster_name) {{ $traffic }} >= {{ $g.minRequestsPerSecond }}
           for: {{ $g.for }}
           labels:
-            {{- include "platform-alerts.labels" (dict "root" $ "severity" $g.criticalSeverity "omit" $omit) | nindent 12 }}
+            {{- include "platform-alerts.labels" (dict "root" $ "severity" $g.criticalSeverity "omit" $omit "family" "EnvoyRoute5xxRatio" "resource" `{{ $labels.envoy_cluster_name }}`) | nindent 12 }}
           annotations:
             summary: "Route {{`{{ $labels.envoy_cluster_name }}`}} returns more than {{ $g.criticalRatio }} 5xx"
             description: >-
@@ -2118,7 +2118,7 @@ spec:
             and on ({{ $c }}envoy_cluster_name) {{ $traffic }} >= {{ $g.minRequestsPerSecond }}
           for: {{ $g.for }}
           labels:
-            {{- include "platform-alerts.labels" (dict "root" $ "severity" $g.warningSeverity "omit" $omit) | nindent 12 }}
+            {{- include "platform-alerts.labels" (dict "root" $ "severity" $g.warningSeverity "omit" $omit "family" "EnvoyRouteP99Latency" "resource" `{{ $labels.envoy_cluster_name }}`) | nindent 12 }}
           annotations:
             summary: "Route {{`{{ $labels.envoy_cluster_name }}`}} p99 latency is above {{ $g.warningLatencyMs }}ms"
             description: >-
@@ -2131,7 +2131,7 @@ spec:
             and on ({{ $c }}envoy_cluster_name) {{ $traffic }} >= {{ $g.minRequestsPerSecond }}
           for: {{ $g.for }}
           labels:
-            {{- include "platform-alerts.labels" (dict "root" $ "severity" $g.criticalSeverity "omit" $omit) | nindent 12 }}
+            {{- include "platform-alerts.labels" (dict "root" $ "severity" $g.criticalSeverity "omit" $omit "family" "EnvoyRouteP99Latency" "resource" `{{ $labels.envoy_cluster_name }}`) | nindent 12 }}
           annotations:
             summary: "Route {{`{{ $labels.envoy_cluster_name }}`}} p99 latency is above {{ $g.criticalLatencyMs }}ms"
             description: >-
@@ -2259,7 +2259,7 @@ spec:
             max by ({{ $b }}exported_namespace, name) (certmanager_certificate_expiration_timestamp_seconds{exported_namespace=~"{{ $cns }}"} > 0)
             - time() < {{ $g.warningDays }} * 86400
           labels:
-            {{- include "platform-alerts.labels" (dict "root" $ "severity" $g.warningSeverity "omit" $omit) | nindent 12 }}
+            {{- include "platform-alerts.labels" (dict "root" $ "severity" $g.warningSeverity "omit" $omit "family" "CertificateExpiry" "resource" `{{ if and $labels.exported_namespace $labels.name }}{{ $labels.exported_namespace }}/{{ $labels.name }}{{ end }}`) | nindent 12 }}
           annotations:
             summary: "Certificate {{`{{ $labels.exported_namespace }}`}}/{{`{{ $labels.name }}`}} expires in under {{ $g.warningDays }} days"
             description: >-
@@ -2271,7 +2271,7 @@ spec:
             max by ({{ $b }}exported_namespace, name) (certmanager_certificate_expiration_timestamp_seconds{exported_namespace=~"{{ $cns }}"} > 0)
             - time() < {{ $g.criticalDays }} * 86400
           labels:
-            {{- include "platform-alerts.labels" (dict "root" $ "severity" $g.criticalSeverity "omit" $omit) | nindent 12 }}
+            {{- include "platform-alerts.labels" (dict "root" $ "severity" $g.criticalSeverity "omit" $omit "family" "CertificateExpiry" "resource" `{{ if and $labels.exported_namespace $labels.name }}{{ $labels.exported_namespace }}/{{ $labels.name }}{{ end }}`) | nindent 12 }}
           annotations:
             summary: "Certificate {{`{{ $labels.exported_namespace }}`}}/{{`{{ $labels.name }}`}} expires in under {{ $g.criticalDays }} days"
             description: >-

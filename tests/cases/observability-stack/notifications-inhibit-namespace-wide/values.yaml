@@ -1,0 +1,23 @@
+# The opt-in estate policy `notifications.inhibit.namespaceWide`: beside
+# the default same-incident rule, ANY critical on a cluster and namespace
+# silences EVERY warning of that pair, whatever its condition or resource.
+# This was the built-in default before the same-incident rule; it renders
+# that rule unchanged, after the same-incident one.
+# The cluster's DNS suffix is a neutral placeholder: a golden render is a
+# tracked file in a public repository.
+global:
+  cluster:
+    dnsDomain: cluster.example.
+
+notifications:
+  externalUrl: https://grafana.example
+  slack:
+    workspaces:
+      - name: acme
+        appTokenSecret: {name: example-acme-slack-bot, key: token}
+  severities:
+    critical: {receiver: slack, channel: "#alerts", mention: here}
+    warning: {receiver: slack, channel: "#alerts"}
+  inhibit:
+    namespaceWide:
+      enabled: true

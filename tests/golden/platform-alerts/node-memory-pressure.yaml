@@ -31,6 +31,8 @@ spec:
             ) > 0.2
           for: 1m
           labels:
+            alert_family: NodeMemoryPressure
+            alert_resource: '{{ $labels.node }}'
             severity: warning
           annotations:
             summary: "Node {{ $labels.node }} has waited for memory {{ $value | humanizePercentage }} of the time"
@@ -52,6 +54,8 @@ spec:
             ) > 0.5
           for: 1m
           labels:
+            alert_family: NodeMemoryPressure
+            alert_resource: '{{ $labels.node }}'
             severity: critical
           annotations:
             summary: "Node {{ $labels.node }} is thrashing on memory ({{ $value | humanizePercentage }} of the time waiting)"

@@ -13,8 +13,9 @@
 //
 // The guard is a `<label> =~ ".+"` source matcher per `equal` label.
 // These tests hold it against every rendered Alertmanager config, and
-// hold the escape hatch (`requireLabels: false`) to the rule 0.10.0
-// rendered, byte for byte.
+// hold the escape hatch (`requireLabels: false`) to removing exactly the
+// scope-label guards: the same-incident rule's `alert_family` and
+// `alert_resource` guards stay (tests/inhibit_same_incident_test.go).
 package tests
 
 import (
@@ -60,7 +61,7 @@ func TestEveryInhibitEqualLabelIsGuarded(t *testing.T) {
 }
 
 // TestUnguardedInhibitIsTheOldRule: `requireLabels: false` is `single`
-// with exactly the guard lines removed.
+// with exactly the scope-label guard lines removed.
 func TestUnguardedInhibitIsTheOldRule(t *testing.T) {
 	guarded, err := os.ReadFile("golden/observability-stack/single.yaml")
 	require.NoError(t, err)
@@ -76,6 +77,8 @@ func TestUnguardedInhibitIsTheOldRule(t *testing.T) {
 		}
 		stripped = append(stripped, line)
 	}
-	require.Equal(t, 2, removed, "single.yaml should carry exactly two guard matchers")
+	require.Equal(t, 1, removed, "single.yaml should carry exactly one scope-label guard matcher (k8s_cluster_name)")
+	assert.Contains(t, string(unguarded), `- alert_family =~ ".+"`, "requireLabels: false must not drop the identity guards")
+	assert.Contains(t, string(unguarded), `- alert_resource =~ ".+"`, "requireLabels: false must not drop the identity guards")
 	assert.Equal(t, strings.Join(stripped, "\n"), string(unguarded))
 }

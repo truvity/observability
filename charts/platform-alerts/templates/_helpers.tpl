@@ -27,12 +27,27 @@ A rule's labels: the estate's common labels with this rule's severity on
 top, so `severity` can never be shadowed by a common label. An optional
 `omit` names one common label to leave off (see `groups.pendingPods.
 keepClusterLabel`).
+
+An optional `family` and `resource` give a rule that is one severity of a
+critical/warning pair its incident identity: `alert_family` (the same on
+both rules of the pair) and `alert_resource` (a vmalert template naming
+the affected object, rendered empty — so absent — when the object's labels
+are missing). The Alertmanager's same-incident inhibit rule pairs a
+critical with a warning only when both carry the same, non-empty values
+(observability-alerting `notifications.inhibit`; docs/notifications.md,
+"Inhibition"). Like `severity`, they sit on top of `commonLabels`.
 */}}
 {{- define "platform-alerts.labels" -}}
 {{- $severity := .severity -}}
 {{- $common := deepCopy .root.Values.commonLabels -}}
 {{- if .omit -}}{{- $_ := unset $common .omit -}}{{- end -}}
-{{- $labels := merge (dict "severity" $severity) $common -}}
+{{- $own := dict "severity" $severity -}}
+{{- if .family -}}
+{{- if not .resource -}}{{- fail (printf "platform-alerts: internal: alert family %q has no resource identity" .family) -}}{{- end -}}
+{{- $_ := set $own "alert_family" .family -}}
+{{- $_ := set $own "alert_resource" .resource -}}
+{{- end -}}
+{{- $labels := merge $own $common -}}
 {{- toYaml $labels -}}
 {{- end -}}
 

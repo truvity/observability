@@ -1,0 +1,17 @@
+# expect: at '/notifications/inhibit/namespaceWide/equal'
+# The opt-in namespace-wide rule with no `equal` lets ANY critical mute EVERY warning.
+
+# The minimum receiver that keeps the "no receiver configured" refusal
+# (Alertmanager is on by default) from preempting this fixture's own.
+notifications:
+  externalUrl: https://grafana.example
+  slack:
+    workspaces:
+      - {name: acme, appTokenSecret: {name: example-slack-bot, key: token}}
+  severities:
+    critical: {receiver: slack, channel: "#alerts-critical"}
+    warning: {receiver: slack, channel: "#alerts"}
+  inhibit:
+    namespaceWide:
+      enabled: true
+      equal: []

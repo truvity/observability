@@ -145,6 +145,8 @@ spec:
             and on (k8s_cluster_name, envoy_cluster_name) sum by (k8s_cluster_name, envoy_cluster_name) (rate(envoy_cluster_upstream_rq_xx{job=~"envoy-gateway-system/envoy-proxy", envoy_cluster_name=~"httproute/.*"}[5m])) >= 0.1
           for: 10m
           labels:
+            alert_family: EnvoyRoute5xxRatio
+            alert_resource: '{{ $labels.envoy_cluster_name }}'
             severity: warning
           annotations:
             summary: "Route {{ $labels.envoy_cluster_name }} returns more than 0.05 5xx"
@@ -161,6 +163,8 @@ spec:
             and on (k8s_cluster_name, envoy_cluster_name) sum by (k8s_cluster_name, envoy_cluster_name) (rate(envoy_cluster_upstream_rq_xx{job=~"envoy-gateway-system/envoy-proxy", envoy_cluster_name=~"httproute/.*"}[5m])) >= 0.1
           for: 10m
           labels:
+            alert_family: EnvoyRoute5xxRatio
+            alert_resource: '{{ $labels.envoy_cluster_name }}'
             severity: critical
           annotations:
             summary: "Route {{ $labels.envoy_cluster_name }} returns more than 0.25 5xx"
@@ -176,6 +180,8 @@ spec:
             and on (k8s_cluster_name, envoy_cluster_name) sum by (k8s_cluster_name, envoy_cluster_name) (rate(envoy_cluster_upstream_rq_xx{job=~"envoy-gateway-system/envoy-proxy", envoy_cluster_name=~"httproute/.*"}[5m])) >= 0.1
           for: 10m
           labels:
+            alert_family: EnvoyRouteP99Latency
+            alert_resource: '{{ $labels.envoy_cluster_name }}'
             severity: warning
           annotations:
             summary: "Route {{ $labels.envoy_cluster_name }} p99 latency is above 2000ms"
@@ -189,6 +195,8 @@ spec:
             and on (k8s_cluster_name, envoy_cluster_name) sum by (k8s_cluster_name, envoy_cluster_name) (rate(envoy_cluster_upstream_rq_xx{job=~"envoy-gateway-system/envoy-proxy", envoy_cluster_name=~"httproute/.*"}[5m])) >= 0.1
           for: 10m
           labels:
+            alert_family: EnvoyRouteP99Latency
+            alert_resource: '{{ $labels.envoy_cluster_name }}'
             severity: critical
           annotations:
             summary: "Route {{ $labels.envoy_cluster_name }} p99 latency is above 10000ms"
@@ -281,6 +289,9 @@ spec:
             max by (k8s_cluster_name, exported_namespace, name) (certmanager_certificate_expiration_timestamp_seconds{exported_namespace=~"^(platform)$"} > 0)
             - time() < 14 * 86400
           labels:
+            alert_family: CertificateExpiry
+            alert_resource: '{{ if and $labels.exported_namespace $labels.name }}{{ $labels.exported_namespace
+              }}/{{ $labels.name }}{{ end }}'
             severity: warning
           annotations:
             summary: "Certificate {{ $labels.exported_namespace }}/{{ $labels.name }} expires in under 14 days"
@@ -293,6 +304,9 @@ spec:
             max by (k8s_cluster_name, exported_namespace, name) (certmanager_certificate_expiration_timestamp_seconds{exported_namespace=~"^(platform)$"} > 0)
             - time() < 3 * 86400
           labels:
+            alert_family: CertificateExpiry
+            alert_resource: '{{ if and $labels.exported_namespace $labels.name }}{{ $labels.exported_namespace
+              }}/{{ $labels.name }}{{ end }}'
             severity: critical
           annotations:
             summary: "Certificate {{ $labels.exported_namespace }}/{{ $labels.name }} expires in under 3 days"

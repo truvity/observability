@@ -171,13 +171,13 @@ func TestGroupByRoutesDefaultRendersNoChildRoute(t *testing.T) {
 }
 
 // TestExtraInhibitRulesAreRenderedAfterTheBuiltInOne: the extra rule
-// follows the built-in critical-over-warning rule, which is unchanged,
-// and carries its matchers verbatim.
+// follows the built-in same-incident critical-over-warning rule, which is
+// unchanged, and carries its matchers verbatim.
 func TestExtraInhibitRulesAreRenderedAfterTheBuiltInOne(t *testing.T) {
 	for _, chart := range []string{"observability-stack", "observability-alerting"} {
 		cfg := alertmanagerConfig(t, "golden/"+chart+"/notifications-group-routes.yaml")
 		require.Len(t, cfg.InhibitRules, 2, chart)
-		assert.Equal(t, []string{`severity = "critical"`, `k8s_cluster_name =~ ".+"`, `k8s_namespace_name =~ ".+"`},
+		assert.Equal(t, []string{`severity = "critical"`, `alert_family =~ ".+"`, `alert_resource =~ ".+"`, `k8s_cluster_name =~ ".+"`},
 			cfg.InhibitRules[0].SourceMatchers, chart)
 		extra := cfg.InhibitRules[1]
 		assert.Equal(t, []string{
