@@ -722,7 +722,7 @@ spec:
     - __name__
     - exported_pod
   - action: replace
-    regex: ^(kube_job_created|kube_job_owner|kube_job_status_failed)$
+    regex: ^(kube_job_created|kube_job_owner|kube_job_failed|kube_job_status_failed)$
     replacement: "yes"
     sourceLabels:
     - __name__

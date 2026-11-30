@@ -1,0 +1,287 @@
+
+# {Metric,Log,Trace}StoreSnapshotOlderThanWindow (#509): the stack's own
+# backup CronJobs (release name observability-stack, namespace default),
+# including one that never succeeded. Each rule holds for 30m.
+rule_files:
+- rules.yaml
+evaluation_interval: 1m
+tests:
+- name: 'MetricStoreSnapshotOlderThanWindow: a CronJob that never succeeded, older than maxAge, fires after for'
+  interval: 1m
+  input_series:
+  - series: kube_cronjob_created{namespace="default",cronjob="observability-stack-backup-metrics-incremental"}
+    values: 946657800x120
+  alert_rule_test:
+  - eval_time: 20m
+    groupname: observability-stack.selfalerts
+    alertname: MetricStoreSnapshotOlderThanWindow
+    exp_alerts: []
+  - eval_time: 40m
+    groupname: observability-stack.selfalerts
+    alertname: MetricStoreSnapshotOlderThanWindow
+    exp_alerts:
+    - exp_labels:
+        severity: critical
+      exp_annotations:
+        description: No successful run of observability-stack-backup-metrics-incremental within 150m (or none at all since it was created more than 150m ago). A CronJob that has stopped being scheduled produces no failures at all, which is the same reasoning platform-alerts' CronJobNotSucceeding rule uses for any other CronJob.
+        summary: The metrics store's newest backup snapshot is stale
+- name: 'MetricStoreSnapshotOlderThanWindow: a new CronJob within maxAge does not fire'
+  interval: 1m
+  input_series:
+  - series: kube_cronjob_created{namespace="default",cronjob="observability-stack-backup-metrics-incremental"}
+    values: 946684200x120
+  alert_rule_test:
+  - eval_time: 40m
+    groupname: observability-stack.selfalerts
+    alertname: MetricStoreSnapshotOlderThanWindow
+    exp_alerts: []
+- name: 'MetricStoreSnapshotOlderThanWindow: a recent success does not fire; a stale one does'
+  interval: 1m
+  input_series:
+  - series: kube_cronjob_created{namespace="default",cronjob="observability-stack-backup-metrics-incremental"}
+    values: 946594800x120
+  - series: kube_cronjob_status_last_successful_time{namespace="default",cronjob="observability-stack-backup-metrics-incremental"}
+    values: 946684200x120
+  - series: kube_cronjob_created{namespace="default",cronjob="unrelated"}
+    values: 946594800x120
+  alert_rule_test:
+  - eval_time: 40m
+    groupname: observability-stack.selfalerts
+    alertname: MetricStoreSnapshotOlderThanWindow
+    exp_alerts: []
+- name: 'MetricStoreSnapshotOlderThanWindow: a stale success fires'
+  interval: 1m
+  input_series:
+  - series: kube_cronjob_created{namespace="default",cronjob="observability-stack-backup-metrics-incremental"}
+    values: 946594800x120
+  - series: kube_cronjob_status_last_successful_time{namespace="default",cronjob="observability-stack-backup-metrics-incremental"}
+    values: 946666800x120
+  alert_rule_test:
+  - eval_time: 40m
+    groupname: observability-stack.selfalerts
+    alertname: MetricStoreSnapshotOlderThanWindow
+    exp_alerts:
+    - exp_labels:
+        severity: critical
+      exp_annotations:
+        description: No successful run of observability-stack-backup-metrics-incremental within 150m (or none at all since it was created more than 150m ago). A CronJob that has stopped being scheduled produces no failures at all, which is the same reasoning platform-alerts' CronJobNotSucceeding rule uses for any other CronJob.
+        summary: The metrics store's newest backup snapshot is stale
+- name: 'MetricStoreSnapshotOlderThanWindow: two kube-state-metrics replicas of a never-successful CronJob: one alert'
+  interval: 1m
+  input_series:
+  - series: kube_cronjob_created{namespace="default",cronjob="observability-stack-backup-metrics-incremental",instance="one"}
+    values: 946657800x120
+  - series: kube_cronjob_created{namespace="default",cronjob="observability-stack-backup-metrics-incremental",instance="two"}
+    values: 946657800x120
+  alert_rule_test:
+  - eval_time: 40m
+    groupname: observability-stack.selfalerts
+    alertname: MetricStoreSnapshotOlderThanWindow
+    exp_alerts:
+    - exp_labels:
+        severity: critical
+      exp_annotations:
+        description: No successful run of observability-stack-backup-metrics-incremental within 150m (or none at all since it was created more than 150m ago). A CronJob that has stopped being scheduled produces no failures at all, which is the same reasoning platform-alerts' CronJobNotSucceeding rule uses for any other CronJob.
+        summary: The metrics store's newest backup snapshot is stale
+- name: 'MetricStoreSnapshotOlderThanWindow: two replicas of a healthy CronJob: silent'
+  interval: 1m
+  input_series:
+  - series: kube_cronjob_created{namespace="default",cronjob="observability-stack-backup-metrics-incremental",instance="one"}
+    values: 946594800x120
+  - series: kube_cronjob_created{namespace="default",cronjob="observability-stack-backup-metrics-incremental",instance="two"}
+    values: 946594800x120
+  - series: kube_cronjob_status_last_successful_time{namespace="default",cronjob="observability-stack-backup-metrics-incremental",instance="one"}
+    values: 946684200x120
+  - series: kube_cronjob_status_last_successful_time{namespace="default",cronjob="observability-stack-backup-metrics-incremental",instance="two"}
+    values: 946684140x120
+  alert_rule_test:
+  - eval_time: 40m
+    groupname: observability-stack.selfalerts
+    alertname: MetricStoreSnapshotOlderThanWindow
+    exp_alerts: []
+- name: 'LogStoreSnapshotOlderThanWindow: a CronJob that never succeeded, older than maxAge, fires after for'
+  interval: 1m
+  input_series:
+  - series: kube_cronjob_created{namespace="default",cronjob="observability-stack-backup-logs"}
+    values: 946663200x120
+  alert_rule_test:
+  - eval_time: 20m
+    groupname: observability-stack.selfalerts
+    alertname: LogStoreSnapshotOlderThanWindow
+    exp_alerts: []
+  - eval_time: 40m
+    groupname: observability-stack.selfalerts
+    alertname: LogStoreSnapshotOlderThanWindow
+    exp_alerts:
+    - exp_labels:
+        severity: critical
+      exp_annotations:
+        description: "No successful run of observability-stack-backup-logs within 2h (or none at all since it was created more than 2h ago). A CronJob that has stopped being scheduled produces no failures at all \u2014 the same blind spot the metrics store's own rule exists for."
+        summary: The log store's newest backup snapshot is stale
+- name: 'LogStoreSnapshotOlderThanWindow: a new CronJob within maxAge does not fire'
+  interval: 1m
+  input_series:
+  - series: kube_cronjob_created{namespace="default",cronjob="observability-stack-backup-logs"}
+    values: 946684200x120
+  alert_rule_test:
+  - eval_time: 40m
+    groupname: observability-stack.selfalerts
+    alertname: LogStoreSnapshotOlderThanWindow
+    exp_alerts: []
+- name: 'LogStoreSnapshotOlderThanWindow: a recent success does not fire; a stale one does'
+  interval: 1m
+  input_series:
+  - series: kube_cronjob_created{namespace="default",cronjob="observability-stack-backup-logs"}
+    values: 946612800x120
+  - series: kube_cronjob_status_last_successful_time{namespace="default",cronjob="observability-stack-backup-logs"}
+    values: 946684200x120
+  - series: kube_cronjob_created{namespace="default",cronjob="unrelated"}
+    values: 946612800x120
+  alert_rule_test:
+  - eval_time: 40m
+    groupname: observability-stack.selfalerts
+    alertname: LogStoreSnapshotOlderThanWindow
+    exp_alerts: []
+- name: 'LogStoreSnapshotOlderThanWindow: a stale success fires'
+  interval: 1m
+  input_series:
+  - series: kube_cronjob_created{namespace="default",cronjob="observability-stack-backup-logs"}
+    values: 946612800x120
+  - series: kube_cronjob_status_last_successful_time{namespace="default",cronjob="observability-stack-backup-logs"}
+    values: 946670400x120
+  alert_rule_test:
+  - eval_time: 40m
+    groupname: observability-stack.selfalerts
+    alertname: LogStoreSnapshotOlderThanWindow
+    exp_alerts:
+    - exp_labels:
+        severity: critical
+      exp_annotations:
+        description: "No successful run of observability-stack-backup-logs within 2h (or none at all since it was created more than 2h ago). A CronJob that has stopped being scheduled produces no failures at all \u2014 the same blind spot the metrics store's own rule exists for."
+        summary: The log store's newest backup snapshot is stale
+- name: 'LogStoreSnapshotOlderThanWindow: two kube-state-metrics replicas of a never-successful CronJob: one alert'
+  interval: 1m
+  input_series:
+  - series: kube_cronjob_created{namespace="default",cronjob="observability-stack-backup-logs",instance="one"}
+    values: 946663200x120
+  - series: kube_cronjob_created{namespace="default",cronjob="observability-stack-backup-logs",instance="two"}
+    values: 946663200x120
+  alert_rule_test:
+  - eval_time: 40m
+    groupname: observability-stack.selfalerts
+    alertname: LogStoreSnapshotOlderThanWindow
+    exp_alerts:
+    - exp_labels:
+        severity: critical
+      exp_annotations:
+        description: "No successful run of observability-stack-backup-logs within 2h (or none at all since it was created more than 2h ago). A CronJob that has stopped being scheduled produces no failures at all \u2014 the same blind spot the metrics store's own rule exists for."
+        summary: The log store's newest backup snapshot is stale
+- name: 'LogStoreSnapshotOlderThanWindow: two replicas of a healthy CronJob: silent'
+  interval: 1m
+  input_series:
+  - series: kube_cronjob_created{namespace="default",cronjob="observability-stack-backup-logs",instance="one"}
+    values: 946612800x120
+  - series: kube_cronjob_created{namespace="default",cronjob="observability-stack-backup-logs",instance="two"}
+    values: 946612800x120
+  - series: kube_cronjob_status_last_successful_time{namespace="default",cronjob="observability-stack-backup-logs",instance="one"}
+    values: 946684200x120
+  - series: kube_cronjob_status_last_successful_time{namespace="default",cronjob="observability-stack-backup-logs",instance="two"}
+    values: 946684140x120
+  alert_rule_test:
+  - eval_time: 40m
+    groupname: observability-stack.selfalerts
+    alertname: LogStoreSnapshotOlderThanWindow
+    exp_alerts: []
+- name: 'TraceStoreSnapshotOlderThanWindow: a CronJob that never succeeded, older than maxAge, fires after for'
+  interval: 1m
+  input_series:
+  - series: kube_cronjob_created{namespace="default",cronjob="observability-stack-backup-traces"}
+    values: 946663200x120
+  alert_rule_test:
+  - eval_time: 20m
+    groupname: observability-stack.selfalerts
+    alertname: TraceStoreSnapshotOlderThanWindow
+    exp_alerts: []
+  - eval_time: 40m
+    groupname: observability-stack.selfalerts
+    alertname: TraceStoreSnapshotOlderThanWindow
+    exp_alerts:
+    - exp_labels:
+        severity: critical
+      exp_annotations:
+        description: "No successful run of observability-stack-backup-traces within 2h (or none at all since it was created more than 2h ago). A CronJob that has stopped being scheduled produces no failures at all \u2014 the same blind spot the metrics store's own rule exists for."
+        summary: The trace store's newest backup snapshot is stale
+- name: 'TraceStoreSnapshotOlderThanWindow: a new CronJob within maxAge does not fire'
+  interval: 1m
+  input_series:
+  - series: kube_cronjob_created{namespace="default",cronjob="observability-stack-backup-traces"}
+    values: 946684200x120
+  alert_rule_test:
+  - eval_time: 40m
+    groupname: observability-stack.selfalerts
+    alertname: TraceStoreSnapshotOlderThanWindow
+    exp_alerts: []
+- name: 'TraceStoreSnapshotOlderThanWindow: a recent success does not fire; a stale one does'
+  interval: 1m
+  input_series:
+  - series: kube_cronjob_created{namespace="default",cronjob="observability-stack-backup-traces"}
+    values: 946612800x120
+  - series: kube_cronjob_status_last_successful_time{namespace="default",cronjob="observability-stack-backup-traces"}
+    values: 946684200x120
+  - series: kube_cronjob_created{namespace="default",cronjob="unrelated"}
+    values: 946612800x120
+  alert_rule_test:
+  - eval_time: 40m
+    groupname: observability-stack.selfalerts
+    alertname: TraceStoreSnapshotOlderThanWindow
+    exp_alerts: []
+- name: 'TraceStoreSnapshotOlderThanWindow: a stale success fires'
+  interval: 1m
+  input_series:
+  - series: kube_cronjob_created{namespace="default",cronjob="observability-stack-backup-traces"}
+    values: 946612800x120
+  - series: kube_cronjob_status_last_successful_time{namespace="default",cronjob="observability-stack-backup-traces"}
+    values: 946670400x120
+  alert_rule_test:
+  - eval_time: 40m
+    groupname: observability-stack.selfalerts
+    alertname: TraceStoreSnapshotOlderThanWindow
+    exp_alerts:
+    - exp_labels:
+        severity: critical
+      exp_annotations:
+        description: "No successful run of observability-stack-backup-traces within 2h (or none at all since it was created more than 2h ago). A CronJob that has stopped being scheduled produces no failures at all \u2014 the same blind spot the metrics store's own rule exists for."
+        summary: The trace store's newest backup snapshot is stale
+- name: 'TraceStoreSnapshotOlderThanWindow: two kube-state-metrics replicas of a never-successful CronJob: one alert'
+  interval: 1m
+  input_series:
+  - series: kube_cronjob_created{namespace="default",cronjob="observability-stack-backup-traces",instance="one"}
+    values: 946663200x120
+  - series: kube_cronjob_created{namespace="default",cronjob="observability-stack-backup-traces",instance="two"}
+    values: 946663200x120
+  alert_rule_test:
+  - eval_time: 40m
+    groupname: observability-stack.selfalerts
+    alertname: TraceStoreSnapshotOlderThanWindow
+    exp_alerts:
+    - exp_labels:
+        severity: critical
+      exp_annotations:
+        description: "No successful run of observability-stack-backup-traces within 2h (or none at all since it was created more than 2h ago). A CronJob that has stopped being scheduled produces no failures at all \u2014 the same blind spot the metrics store's own rule exists for."
+        summary: The trace store's newest backup snapshot is stale
+- name: 'TraceStoreSnapshotOlderThanWindow: two replicas of a healthy CronJob: silent'
+  interval: 1m
+  input_series:
+  - series: kube_cronjob_created{namespace="default",cronjob="observability-stack-backup-traces",instance="one"}
+    values: 946612800x120
+  - series: kube_cronjob_created{namespace="default",cronjob="observability-stack-backup-traces",instance="two"}
+    values: 946612800x120
+  - series: kube_cronjob_status_last_successful_time{namespace="default",cronjob="observability-stack-backup-traces",instance="one"}
+    values: 946684200x120
+  - series: kube_cronjob_status_last_successful_time{namespace="default",cronjob="observability-stack-backup-traces",instance="two"}
+    values: 946684140x120
+  alert_rule_test:
+  - eval_time: 40m
+    groupname: observability-stack.selfalerts
+    alertname: TraceStoreSnapshotOlderThanWindow
+    exp_alerts: []

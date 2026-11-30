@@ -477,6 +477,44 @@
         }
       }
     },
+    "victoriametrics@1.152.0": {
+      "last_modified": "2026-09-28T13:04:38Z",
+      "resolved": "github:NixOS/nixpkgs/f45c6f04c2f013f004bf94e284e95d72898d9393#victoriametrics",
+      "source": "devbox-search",
+      "version": "1.152.0",
+      "systems": {
+        "aarch64-darwin": {
+          "outputs": [
+            {
+              "name": "out",
+              "path": "/nix/store/4j4r21cjkhsanyr03fkmzcs3lxrdshms-VictoriaMetrics-1.152.0",
+              "default": true
+            }
+          ],
+          "store_path": "/nix/store/4j4r21cjkhsanyr03fkmzcs3lxrdshms-VictoriaMetrics-1.152.0"
+        },
+        "aarch64-linux": {
+          "outputs": [
+            {
+              "name": "out",
+              "path": "/nix/store/cw3p79bxhzz2ycv0qfj39fbsnkq48n9i-VictoriaMetrics-1.152.0",
+              "default": true
+            }
+          ],
+          "store_path": "/nix/store/cw3p79bxhzz2ycv0qfj39fbsnkq48n9i-VictoriaMetrics-1.152.0"
+        },
+        "x86_64-linux": {
+          "outputs": [
+            {
+              "name": "out",
+              "path": "/nix/store/6ffv2093n1riqaj4a025ry7iqq8z6s2v-VictoriaMetrics-1.152.0",
+              "default": true
+            }
+          ],
+          "store_path": "/nix/store/6ffv2093n1riqaj4a025ry7iqq8z6s2v-VictoriaMetrics-1.152.0"
+        }
+      }
+    },
     "yarn-berry@4.14.1": {
       "last_modified": "2026-09-28T13:04:38Z",
       "resolved": "github:NixOS/nixpkgs/f45c6f04c2f013f004bf94e284e95d72898d9393#yarn-berry",

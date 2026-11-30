@@ -33,6 +33,10 @@ func run() int {
 		return runCoverage(os.Args[2:])
 	}
 
+	if len(os.Args) > 1 && os.Args[1] == "rulefile" {
+		return runRulefile(os.Args[2:], os.Stdin, os.Stdout)
+	}
+
 	var (
 		vm     = flag.String("vm-version", "", "VictoriaMetrics release tag (default: the stack chart's)")
 		vl     = flag.String("vl-version", "", "VictoriaLogs release tag (default: the stack chart's)")

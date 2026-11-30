@@ -1,0 +1,47 @@
+
+# groups.backups.excludeCronjobs keeps its meaning for both rules, including
+# the never-succeeded arm added for #509.
+rule_files:
+- rules.yaml
+evaluation_interval: 1m
+tests:
+- name: an excluded CronJob that never succeeded does not fire; a watched one does
+  interval: 1m
+  input_series:
+  - series: kube_cronjob_created{k8s_cluster_name="a",namespace="backup",cronjob="pg-restore-drill"}
+    values: 946500000x30
+  - series: kube_cronjob_created{k8s_cluster_name="a",namespace="backup",cronjob="daily"}
+    values: 946500000x30
+  alert_rule_test:
+  - eval_time: 20m
+    groupname: platform-alerts.backups
+    alertname: CronJobNotSucceeding
+    exp_alerts:
+    - exp_labels:
+        severity: critical
+        k8s_cluster_name: a
+        namespace: backup
+        cronjob: daily
+      exp_annotations:
+        description: No successful run in 26h, or none at all in the 26h since it was created. A job that has stopped being scheduled, or never started, produces no failures at all, so this is the only rule that can see it. Check that the CronJob exists, is not suspended, and that its last Job completed.
+        summary: CronJob backup/daily has not succeeded within 26h
+- name: a failed Job of an excluded CronJob does not fire
+  interval: 1m
+  input_series:
+  - series: kube_job_created{k8s_cluster_name="a",namespace="backup",job_name="pg-restore-drill-1"}
+    values: 946677600x30
+  - series: kube_job_owner{k8s_cluster_name="a",namespace="backup",job_name="pg-restore-drill-1",owner_kind="CronJob",owner_name="pg-restore-drill"}
+    values: 1x30
+  - series: kube_job_status_failed{k8s_cluster_name="a",namespace="backup",job_name="pg-restore-drill-1",reason="BackoffLimitExceeded"}
+    values: 3x30
+  - series: kube_job_failed{k8s_cluster_name="a",namespace="backup",job_name="pg-restore-drill-1",condition="true"}
+    values: 1x30
+  - series: kube_job_failed{k8s_cluster_name="a",namespace="backup",job_name="pg-restore-drill-1",condition="false"}
+    values: '0x30'
+  - series: kube_job_failed{k8s_cluster_name="a",namespace="backup",job_name="pg-restore-drill-1",condition="unknown"}
+    values: '0x30'
+  alert_rule_test:
+  - eval_time: 20m
+    groupname: platform-alerts.backups
+    alertname: BackupJobFailed
+    exp_alerts: []

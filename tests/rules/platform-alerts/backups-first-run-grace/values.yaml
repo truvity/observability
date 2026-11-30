@@ -1,0 +1,9 @@
+# A long first-run grace (a CronJob whose first run is days after it is
+# created), separate from the 26h age of the last success.
+stores:
+  - name: metrics
+    rowsMetric: example_rows_inserted_total
+groups:
+  backups:
+    enabled: true
+    firstRunGrace: 72h

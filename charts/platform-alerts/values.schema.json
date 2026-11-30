@@ -185,11 +185,15 @@
           "properties": {
             "enabled": { "type": "boolean" },
             "maxSuccessAge": { "$ref": "#/definitions/duration" },
+            "firstRunGrace": {
+              "description": "Age past which a CronJob that never succeeded fires CronJobNotSucceeding, from its creation. Empty uses maxSuccessAge.",
+              "anyOf": [{ "const": "" }, { "$ref": "#/definitions/duration" }]
+            },
             "severity": { "$ref": "#/definitions/severity" },
             "failedSeverity": { "$ref": "#/definitions/severity" },
             "ignoreSuspended": {
               "type": "boolean",
-              "description": "Default true: both backup rules skip a CronJob whose kube_cronjob_spec_suspend is 1. `false` renders the 0.10.0 expressions."
+              "description": "Default true: both backup rules skip a CronJob whose kube_cronjob_spec_suspend is 1. `false` drops the suspend clause from both."
             },
             "namespaceSelector": { "type": "string" },
             "keepClusterLabel": { "type": "boolean" },

@@ -1,0 +1,238 @@
+
+# BackupJobFailed (#513, #510): the newest Job of each CronJob, terminal
+# Failed condition only, every kube-state-metrics input deduplicated
+# before the join.
+rule_files:
+- rules.yaml
+evaluation_interval: 1m
+tests:
+- name: '#513 reproducer: a Job that completed after an earlier failed pod is not a failed backup'
+  interval: 1m
+  input_series:
+  - series: kube_job_created{k8s_cluster_name="a",namespace="backup",job_name="daily-1"}
+    values: 946677600x30
+  - series: kube_job_owner{k8s_cluster_name="a",namespace="backup",job_name="daily-1",owner_kind="CronJob",owner_name="daily"}
+    values: 1x30
+  - series: kube_job_status_failed{k8s_cluster_name="a",namespace="backup",job_name="daily-1",reason=""}
+    values: 1x30
+  - series: kube_job_status_succeeded{k8s_cluster_name="a",namespace="backup",job_name="daily-1"}
+    values: 1x30
+  - series: kube_job_complete{k8s_cluster_name="a",namespace="backup",job_name="daily-1",condition="true"}
+    values: 1x30
+  - series: kube_job_complete{k8s_cluster_name="a",namespace="backup",job_name="daily-1",condition="false"}
+    values: '0x30'
+  alert_rule_test:
+  - eval_time: 20m
+    groupname: platform-alerts.backups
+    alertname: BackupJobFailed
+    exp_alerts: []
+- name: the newest Job with its terminal Failed condition True fires
+  interval: 1m
+  input_series:
+  - series: kube_job_created{k8s_cluster_name="a",namespace="backup",job_name="daily-1"}
+    values: 946677600x30
+  - series: kube_job_owner{k8s_cluster_name="a",namespace="backup",job_name="daily-1",owner_kind="CronJob",owner_name="daily"}
+    values: 1x30
+  - series: kube_job_status_failed{k8s_cluster_name="a",namespace="backup",job_name="daily-1",reason="BackoffLimitExceeded"}
+    values: 3x30
+  - series: kube_job_failed{k8s_cluster_name="a",namespace="backup",job_name="daily-1",condition="true"}
+    values: 1x30
+  - series: kube_job_failed{k8s_cluster_name="a",namespace="backup",job_name="daily-1",condition="false"}
+    values: '0x30'
+  - series: kube_job_failed{k8s_cluster_name="a",namespace="backup",job_name="daily-1",condition="unknown"}
+    values: '0x30'
+  alert_rule_test:
+  - eval_time: 20m
+    groupname: platform-alerts.backups
+    alertname: BackupJobFailed
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        k8s_cluster_name: a
+        namespace: backup
+        job_name: daily-1
+      exp_annotations:
+        description: 'The newest Job of this CronJob has failed (its Failed condition is True: retries exhausted or deadline exceeded). If it is a backup, treat the last successful run as the real recovery point until a later run succeeds.'
+        summary: Job backup/daily-1 failed
+- name: a retry still in progress (a failed pod, no terminal condition) does not fire
+  interval: 1m
+  input_series:
+  - series: kube_job_created{k8s_cluster_name="a",namespace="backup",job_name="daily-1"}
+    values: 946677600x30
+  - series: kube_job_owner{k8s_cluster_name="a",namespace="backup",job_name="daily-1",owner_kind="CronJob",owner_name="daily"}
+    values: 1x30
+  - series: kube_job_status_failed{k8s_cluster_name="a",namespace="backup",job_name="daily-1",reason=""}
+    values: 1x30
+  - series: kube_job_status_active{k8s_cluster_name="a",namespace="backup",job_name="daily-1"}
+    values: 1x30
+  alert_rule_test:
+  - eval_time: 20m
+    groupname: platform-alerts.backups
+    alertname: BackupJobFailed
+    exp_alerts: []
+- name: an older failed Job does not come back after a newer success
+  interval: 1m
+  input_series:
+  - series: kube_job_created{k8s_cluster_name="a",namespace="backup",job_name="daily-1"}
+    values: 946591200x30
+  - series: kube_job_owner{k8s_cluster_name="a",namespace="backup",job_name="daily-1",owner_kind="CronJob",owner_name="daily"}
+    values: 1x30
+  - series: kube_job_status_failed{k8s_cluster_name="a",namespace="backup",job_name="daily-1",reason="BackoffLimitExceeded"}
+    values: 3x30
+  - series: kube_job_failed{k8s_cluster_name="a",namespace="backup",job_name="daily-1",condition="true"}
+    values: 1x30
+  - series: kube_job_failed{k8s_cluster_name="a",namespace="backup",job_name="daily-1",condition="false"}
+    values: '0x30'
+  - series: kube_job_failed{k8s_cluster_name="a",namespace="backup",job_name="daily-1",condition="unknown"}
+    values: '0x30'
+  - series: kube_job_created{k8s_cluster_name="a",namespace="backup",job_name="daily-2"}
+    values: 946677600x30
+  - series: kube_job_owner{k8s_cluster_name="a",namespace="backup",job_name="daily-2",owner_kind="CronJob",owner_name="daily"}
+    values: 1x30
+  - series: kube_job_status_failed{k8s_cluster_name="a",namespace="backup",job_name="daily-2",reason=""}
+    values: 1x30
+  - series: kube_job_status_succeeded{k8s_cluster_name="a",namespace="backup",job_name="daily-2"}
+    values: 1x30
+  - series: kube_job_complete{k8s_cluster_name="a",namespace="backup",job_name="daily-2",condition="true"}
+    values: 1x30
+  - series: kube_job_complete{k8s_cluster_name="a",namespace="backup",job_name="daily-2",condition="false"}
+    values: '0x30'
+  alert_rule_test:
+  - eval_time: 20m
+    groupname: platform-alerts.backups
+    alertname: BackupJobFailed
+    exp_alerts: []
+- name: a failed newest Job of a SUSPENDED CronJob does not fire
+  interval: 1m
+  input_series:
+  - series: kube_job_created{k8s_cluster_name="a",namespace="backup",job_name="daily-1"}
+    values: 946677600x30
+  - series: kube_job_owner{k8s_cluster_name="a",namespace="backup",job_name="daily-1",owner_kind="CronJob",owner_name="daily"}
+    values: 1x30
+  - series: kube_job_status_failed{k8s_cluster_name="a",namespace="backup",job_name="daily-1",reason="BackoffLimitExceeded"}
+    values: 3x30
+  - series: kube_job_failed{k8s_cluster_name="a",namespace="backup",job_name="daily-1",condition="true"}
+    values: 1x30
+  - series: kube_job_failed{k8s_cluster_name="a",namespace="backup",job_name="daily-1",condition="false"}
+    values: '0x30'
+  - series: kube_job_failed{k8s_cluster_name="a",namespace="backup",job_name="daily-1",condition="unknown"}
+    values: '0x30'
+  - series: kube_cronjob_spec_suspend{k8s_cluster_name="a",namespace="backup",cronjob="daily"}
+    values: 1x30
+  alert_rule_test:
+  - eval_time: 20m
+    groupname: platform-alerts.backups
+    alertname: BackupJobFailed
+    exp_alerts: []
+- name: '#510 reproducer: duplicate kube-state-metrics reporters evaluate (no duplicate-series error); the completed Job is not failed'
+  interval: 1m
+  input_series:
+  - series: kube_job_created{k8s_cluster_name="a",namespace="backup",job_name="daily-1",instance="one"}
+    values: 946684800x30
+  - series: kube_job_owner{k8s_cluster_name="a",namespace="backup",job_name="daily-1",owner_kind="CronJob",owner_name="daily",instance="one"}
+    values: 1x30
+  - series: kube_job_status_failed{k8s_cluster_name="a",namespace="backup",job_name="daily-1",reason="",instance="one"}
+    values: 1x30
+  - series: kube_job_status_succeeded{k8s_cluster_name="a",namespace="backup",job_name="daily-1",instance="one"}
+    values: 1x30
+  - series: kube_job_complete{k8s_cluster_name="a",namespace="backup",job_name="daily-1",condition="true",instance="one"}
+    values: 1x30
+  - series: kube_job_complete{k8s_cluster_name="a",namespace="backup",job_name="daily-1",condition="false",instance="one"}
+    values: '0x30'
+  - series: kube_job_created{k8s_cluster_name="a",namespace="backup",job_name="daily-1",instance="two"}
+    values: 946684800x30
+  - series: kube_job_owner{k8s_cluster_name="a",namespace="backup",job_name="daily-1",owner_kind="CronJob",owner_name="daily",instance="two"}
+    values: 1x30
+  - series: kube_job_status_failed{k8s_cluster_name="a",namespace="backup",job_name="daily-1",reason="",instance="two"}
+    values: 1x30
+  - series: kube_job_status_succeeded{k8s_cluster_name="a",namespace="backup",job_name="daily-1",instance="two"}
+    values: 1x30
+  - series: kube_job_complete{k8s_cluster_name="a",namespace="backup",job_name="daily-1",condition="true",instance="two"}
+    values: 1x30
+  - series: kube_job_complete{k8s_cluster_name="a",namespace="backup",job_name="daily-1",condition="false",instance="two"}
+    values: '0x30'
+  alert_rule_test:
+  - eval_time: 20m
+    groupname: platform-alerts.backups
+    alertname: BackupJobFailed
+    exp_alerts: []
+- name: 'duplicate reporters that briefly disagree on the creation time: one alert for the failed Job'
+  interval: 1m
+  input_series:
+  - series: kube_job_created{k8s_cluster_name="a",namespace="backup",job_name="daily-1",instance="one"}
+    values: 946677600x30
+  - series: kube_job_owner{k8s_cluster_name="a",namespace="backup",job_name="daily-1",owner_kind="CronJob",owner_name="daily",instance="one"}
+    values: 1x30
+  - series: kube_job_status_failed{k8s_cluster_name="a",namespace="backup",job_name="daily-1",reason="BackoffLimitExceeded",instance="one"}
+    values: 3x30
+  - series: kube_job_failed{k8s_cluster_name="a",namespace="backup",job_name="daily-1",condition="true",instance="one"}
+    values: 1x30
+  - series: kube_job_failed{k8s_cluster_name="a",namespace="backup",job_name="daily-1",condition="false",instance="one"}
+    values: '0x30'
+  - series: kube_job_failed{k8s_cluster_name="a",namespace="backup",job_name="daily-1",condition="unknown",instance="one"}
+    values: '0x30'
+  - series: kube_job_created{k8s_cluster_name="a",namespace="backup",job_name="daily-1",instance="two"}
+    values: 946677601x30
+  - series: kube_job_owner{k8s_cluster_name="a",namespace="backup",job_name="daily-1",owner_kind="CronJob",owner_name="daily",instance="two"}
+    values: 1x30
+  - series: kube_job_status_failed{k8s_cluster_name="a",namespace="backup",job_name="daily-1",reason="BackoffLimitExceeded",instance="two"}
+    values: 3x30
+  - series: kube_job_failed{k8s_cluster_name="a",namespace="backup",job_name="daily-1",condition="true",instance="two"}
+    values: 1x30
+  - series: kube_job_failed{k8s_cluster_name="a",namespace="backup",job_name="daily-1",condition="false",instance="two"}
+    values: '0x30'
+  - series: kube_job_failed{k8s_cluster_name="a",namespace="backup",job_name="daily-1",condition="unknown",instance="two"}
+    values: '0x30'
+  alert_rule_test:
+  - eval_time: 20m
+    groupname: platform-alerts.backups
+    alertname: BackupJobFailed
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        k8s_cluster_name: a
+        namespace: backup
+        job_name: daily-1
+      exp_annotations:
+        description: 'The newest Job of this CronJob has failed (its Failed condition is True: retries exhausted or deadline exceeded). If it is a backup, treat the last successful run as the real recovery point until a later run succeeds.'
+        summary: Job backup/daily-1 failed
+- name: the same Job name in two clusters stays two objects
+  interval: 1m
+  input_series:
+  - series: kube_job_created{k8s_cluster_name="a",namespace="backup",job_name="daily-1"}
+    values: 946677600x30
+  - series: kube_job_owner{k8s_cluster_name="a",namespace="backup",job_name="daily-1",owner_kind="CronJob",owner_name="daily"}
+    values: 1x30
+  - series: kube_job_status_failed{k8s_cluster_name="a",namespace="backup",job_name="daily-1",reason="BackoffLimitExceeded"}
+    values: 3x30
+  - series: kube_job_failed{k8s_cluster_name="a",namespace="backup",job_name="daily-1",condition="true"}
+    values: 1x30
+  - series: kube_job_failed{k8s_cluster_name="a",namespace="backup",job_name="daily-1",condition="false"}
+    values: '0x30'
+  - series: kube_job_failed{k8s_cluster_name="a",namespace="backup",job_name="daily-1",condition="unknown"}
+    values: '0x30'
+  - series: kube_job_created{k8s_cluster_name="b",namespace="backup",job_name="daily-1"}
+    values: 946677600x30
+  - series: kube_job_owner{k8s_cluster_name="b",namespace="backup",job_name="daily-1",owner_kind="CronJob",owner_name="daily"}
+    values: 1x30
+  - series: kube_job_status_failed{k8s_cluster_name="b",namespace="backup",job_name="daily-1",reason=""}
+    values: 1x30
+  - series: kube_job_status_succeeded{k8s_cluster_name="b",namespace="backup",job_name="daily-1"}
+    values: 1x30
+  - series: kube_job_complete{k8s_cluster_name="b",namespace="backup",job_name="daily-1",condition="true"}
+    values: 1x30
+  - series: kube_job_complete{k8s_cluster_name="b",namespace="backup",job_name="daily-1",condition="false"}
+    values: '0x30'
+  alert_rule_test:
+  - eval_time: 20m
+    groupname: platform-alerts.backups
+    alertname: BackupJobFailed
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        k8s_cluster_name: a
+        namespace: backup
+        job_name: daily-1
+      exp_annotations:
+        description: 'The newest Job of this CronJob has failed (its Failed condition is True: retries exhausted or deadline exceeded). If it is a backup, treat the last successful run as the real recovery point until a later run succeeds.'
+        summary: Job backup/daily-1 failed

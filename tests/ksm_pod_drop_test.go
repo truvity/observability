@@ -130,15 +130,16 @@ func TestKubeStateMetricsEphemeralJobs(t *testing.T) {
 		_, keep := ksmSeriesLabels(cfgs, pod("kube_pod_info", p))
 		assert.Truef(t, keep, "kube_pod_info of %s is kept", p)
 	}
-	// Jobs: only the three the BackupJobFailed alert reads survive.
+	// Jobs: only what the BackupJobFailed alert reads (and the pod-failure
+	// count it read before) survive.
 	for _, j := range []string{"nightly-backup", "nightly-backup-29000", "queue-janitor-29001"} {
-		for _, m := range []string{"kube_job_created", "kube_job_owner", "kube_job_status_failed"} {
+		for _, m := range []string{"kube_job_created", "kube_job_owner", "kube_job_failed", "kube_job_status_failed"} {
 			got, keep := ksmSeriesLabels(cfgs, job(m, j))
 			require.Truef(t, keep, "%s of %s is kept", m, j)
 			_, scratch := got["__ksm_keep_job__"]
 			assert.False(t, scratch, "scratch label must not leak")
 		}
-		for _, m := range []string{"kube_job_labels", "kube_job_status_start_time", "kube_job_status_active", "kube_job_failed", "kube_job_info"} {
+		for _, m := range []string{"kube_job_labels", "kube_job_status_start_time", "kube_job_status_active", "kube_job_complete", "kube_job_info"} {
 			_, keep := ksmSeriesLabels(cfgs, job(m, j))
 			assert.Falsef(t, keep, "%s of %s is dropped", m, j)
 		}

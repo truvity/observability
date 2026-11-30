@@ -1,12 +1,11 @@
 // BackupJobFailed's expression is a JOIN — kube_job_created onto
-// kube_job_owner onto kube_job_status_failed, keeping only the newest Job
-// per (namespace, CronJob) — and this repository's own hold-window model
-// (vmalertHoldWindow in tests/kargo_alerts_test.go) cannot evaluate a
-// join: it drives a single boolean series through vmalert's pending/firing
-// state machine, not a real MetricsQL engine matching label sets across
-// several metrics. So the real proof that the join does what
-// docs/safety.md claims lives in hack/platform-alerts-newest-job-proof.sh,
-// against a real victoria-metrics binary. What belongs here, in a fast Go
+// kube_job_owner onto kube_job_failed{condition="true"}, keeping only the
+// newest Job per (namespace, CronJob) — and this repository's own
+// hold-window model (vmalertHoldWindow in tests/kargo_alerts_test.go)
+// cannot evaluate a join. The behavioural proof that the join does what
+// docs/safety.md claims is tests/rules/platform-alerts/backups/, evaluated
+// by vmalert-tool under `just rules-test` (part of `just test`). What
+// belongs here, in a fast Go
 // test with no Docker, is the one thing a hand-reasoned review of the
 // template cannot catch on its own: a later edit that changes the
 // rendered expression string without anyone noticing, because nothing
@@ -69,17 +68,20 @@ func TestBackupJobFailedExprIsTheNewestJobJoin(t *testing.T) {
 	// group's own CronJobNotSucceeding, unchanged by this fix — not
 	// something introduced here). This is the exact string vmalert reads
 	// off the golden, not a hand-folded approximation of it.
-	assert.Equal(t, "WITH (\n\n  cronjob_jobs = (\n    kube_job_created{namespace=~\".*\"}\n"+
+	assert.Equal(t, "WITH (\n\n  cronjob_jobs = (\n"+
+		"    max by (k8s_cluster_name, namespace, job_name) (kube_job_created{namespace=~\".*\"})\n"+
 		"    * on (k8s_cluster_name, namespace, job_name) group_left(owner_name)\n"+
-		"    kube_job_owner{namespace=~\".*\", owner_kind=\"CronJob\"}\n  ),\n"+
+		"    max by (k8s_cluster_name, namespace, job_name, owner_name) (\n"+
+		"      kube_job_owner{namespace=~\".*\", owner_kind=\"CronJob\"}\n    )\n  ),\n"+
 		"  newest_per_cronjob = max by (k8s_cluster_name, namespace, owner_name) (cronjob_jobs),\n"+
 		"  suspended_cronjobs = label_replace(\n"+
-		"    kube_cronjob_spec_suspend{namespace=~\".*\"} == 1,\n"+
+		"    max by (k8s_cluster_name, namespace, cronjob) (kube_cronjob_spec_suspend{namespace=~\".*\"}) == 1,\n"+
 		"    \"owner_name\", \"$1\", \"cronjob\", \"(.+)\"\n  )\n"+
-		") max by (k8s_cluster_name, namespace, job_name) (\n\n  kube_job_status_failed{namespace=~\".*\"}\n"+
+		") max by (k8s_cluster_name, namespace, job_name) (\n\n"+
+		"  kube_job_failed{namespace=~\".*\", condition=\"true\"}\n"+
 		"  and on (k8s_cluster_name, namespace, job_name) (\n"+
 		"    cronjob_jobs == on (k8s_cluster_name, namespace, owner_name) group_left() newest_per_cronjob\n"+
-		"    unless on (k8s_cluster_name, namespace, owner_name) suspended_cronjobs\n  )\n) > 0",
+		"    unless on (k8s_cluster_name, namespace, owner_name) suspended_cronjobs\n  )\n) == 1",
 		expr)
 
 	// Unchanged by this fix, and deliberately so: the rule already fires
@@ -97,7 +99,7 @@ func TestBackupJobFailedExprIsTheNewestJobJoin(t *testing.T) {
 func TestBackupJobFailedNamespaceSelectorIsThreaded(t *testing.T) {
 	expr, _ := backupsRule(t, "golden/platform-alerts/everything.yaml", "BackupJobFailed")
 
-	for _, metric := range []string{"kube_job_created", "kube_job_owner", "kube_job_status_failed", "kube_cronjob_spec_suspend"} {
+	for _, metric := range []string{"kube_job_created", "kube_job_owner", "kube_job_failed", "kube_cronjob_spec_suspend"} {
 		assert.Containsf(t, expr, metric+`{namespace=~"example-.*"`, "%s: expr does not scope %s by namespaceSelector", expr, metric)
 	}
 }
@@ -112,7 +114,9 @@ func TestBackupJobFailedNamespaceSelectorIsThreaded(t *testing.T) {
 func TestBackupRulesSkipOnlyASuspendedCronJob(t *testing.T) {
 	notSucceeding, hold := backupsRule(t, "golden/platform-alerts/minimal.yaml", "CronJobNotSucceeding")
 	assert.Empty(t, hold)
-	assert.Regexp(t, `unless on \(k8s_cluster_name, namespace, cronjob\)\s+kube_cronjob_spec_suspend\{namespace=~"\.\*"\} == 1$`, notSucceeding)
+	assert.Regexp(t, `unless on \(k8s_cluster_name, namespace, cronjob\)\s+`+
+		`max by \(k8s_cluster_name, namespace, cronjob\) \(\s+`+
+		`kube_cronjob_spec_suspend\{namespace=~"\.\*"\}\s+\) == 1$`, notSucceeding)
 
 	failed, _ := backupsRule(t, "golden/platform-alerts/minimal.yaml", "BackupJobFailed")
 	assert.Contains(t, failed, "unless on (k8s_cluster_name, namespace, owner_name) suspended_cronjobs")
@@ -124,7 +128,7 @@ func TestBackupRulesSkipOnlyASuspendedCronJob(t *testing.T) {
 }
 
 // TestBackupRulesSuspendOptOutIsTheOldRule: `ignoreSuspended: false`
-// renders both expressions exactly as 0.10.0 did, with no trace of the
+// drops the suspend clause from both expressions, with no trace of the
 // suspend series.
 func TestBackupRulesSuspendOptOutIsTheOldRule(t *testing.T) {
 	for _, alert := range []string{"CronJobNotSucceeding", "BackupJobFailed"} {

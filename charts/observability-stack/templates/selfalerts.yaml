@@ -580,6 +580,18 @@ spec:
         can trigger, rather than one alert distinguished only by a
         `store` label.
 
+        A CronJob that has NEVER succeeded has no
+        kube_cronjob_status_last_successful_time series at all (kube-state-
+        metrics emits none, not a zero), so the age alone selected nothing
+        and a backup that never once ran was silent forever. Its creation
+        time (kube_cronjob_created) is the fallback origin: a success is
+        always later than the creation, so `max` takes the success when
+        there is one, and a CronJob older than `maxAge` with no last-success
+        series within the last `maxAge` fires. The first-run grace is therefore `maxAge`
+        itself, which fits: these are this chart's own schedules. Several
+        kube-state-metrics replicas reporting the same CronJob collapse in
+        the same `max`.
+
         `for:` exists because the underlying field,
         kube_cronjob_status_last_successful_time, can be briefly absent
         from a scrape while a job is actively running — see
@@ -589,7 +601,9 @@ spec:
         - alert: MetricStoreSnapshotOlderThanWindow
           expr: >-
             time() - max(
-              kube_cronjob_status_last_successful_time{namespace={{ $root.Release.Namespace | quote }}, cronjob={{ printf "%s-backup-metrics-incremental" $fullname | trunc 52 | quote }}}
+              max_over_time(kube_cronjob_status_last_successful_time{namespace={{ $root.Release.Namespace | quote }}, cronjob={{ printf "%s-backup-metrics-incremental" $fullname | trunc 52 | quote }}}[{{ $sa.snapshotAge.metrics.maxAge }}])
+              or
+              kube_cronjob_created{namespace={{ $root.Release.Namespace | quote }}, cronjob={{ printf "%s-backup-metrics-incremental" $fullname | trunc 52 | quote }}}
             ) > {{ $sa.snapshotAge.metrics.maxAge }}
           for: {{ $sa.snapshotAge.for }}
           labels:
@@ -598,7 +612,8 @@ spec:
             summary: "The metrics store's newest backup snapshot is stale"
             description: >-
               No successful run of {{ printf "%s-backup-metrics-incremental" $fullname | trunc 52 }}
-              within {{ $sa.snapshotAge.metrics.maxAge }}. A CronJob that has stopped
+              within {{ $sa.snapshotAge.metrics.maxAge }} (or none at all since it was
+              created more than {{ $sa.snapshotAge.metrics.maxAge }} ago). A CronJob that has stopped
               being scheduled produces no failures at all, which is the
               same reasoning platform-alerts' CronJobNotSucceeding rule
               uses for any other CronJob.
@@ -607,7 +622,9 @@ spec:
         - alert: LogStoreSnapshotOlderThanWindow
           expr: >-
             time() - max(
-              kube_cronjob_status_last_successful_time{namespace={{ $root.Release.Namespace | quote }}, cronjob={{ printf "%s-backup-logs" $fullname | trunc 52 | quote }}}
+              max_over_time(kube_cronjob_status_last_successful_time{namespace={{ $root.Release.Namespace | quote }}, cronjob={{ printf "%s-backup-logs" $fullname | trunc 52 | quote }}}[{{ $sa.snapshotAge.logs.maxAge }}])
+              or
+              kube_cronjob_created{namespace={{ $root.Release.Namespace | quote }}, cronjob={{ printf "%s-backup-logs" $fullname | trunc 52 | quote }}}
             ) > {{ $sa.snapshotAge.logs.maxAge }}
           for: {{ $sa.snapshotAge.for }}
           labels:
@@ -616,7 +633,8 @@ spec:
             summary: "The log store's newest backup snapshot is stale"
             description: >-
               No successful run of {{ printf "%s-backup-logs" $fullname | trunc 52 }}
-              within {{ $sa.snapshotAge.logs.maxAge }}. A CronJob that has
+              within {{ $sa.snapshotAge.logs.maxAge }} (or none at all since it was
+              created more than {{ $sa.snapshotAge.logs.maxAge }} ago). A CronJob that has
               stopped being scheduled produces no failures at all — the
               same blind spot the metrics store's own rule exists for.
         {{- end }}
@@ -624,7 +642,9 @@ spec:
         - alert: TraceStoreSnapshotOlderThanWindow
           expr: >-
             time() - max(
-              kube_cronjob_status_last_successful_time{namespace={{ $root.Release.Namespace | quote }}, cronjob={{ printf "%s-backup-traces" $fullname | trunc 52 | quote }}}
+              max_over_time(kube_cronjob_status_last_successful_time{namespace={{ $root.Release.Namespace | quote }}, cronjob={{ printf "%s-backup-traces" $fullname | trunc 52 | quote }}}[{{ $sa.snapshotAge.traces.maxAge }}])
+              or
+              kube_cronjob_created{namespace={{ $root.Release.Namespace | quote }}, cronjob={{ printf "%s-backup-traces" $fullname | trunc 52 | quote }}}
             ) > {{ $sa.snapshotAge.traces.maxAge }}
           for: {{ $sa.snapshotAge.for }}
           labels:
@@ -633,7 +653,8 @@ spec:
             summary: "The trace store's newest backup snapshot is stale"
             description: >-
               No successful run of {{ printf "%s-backup-traces" $fullname | trunc 52 }}
-              within {{ $sa.snapshotAge.traces.maxAge }}. A CronJob that has
+              within {{ $sa.snapshotAge.traces.maxAge }} (or none at all since it was
+              created more than {{ $sa.snapshotAge.traces.maxAge }} ago). A CronJob that has
               stopped being scheduled produces no failures at all — the
               same blind spot the metrics store's own rule exists for.
         {{- end }}

@@ -1,0 +1,54 @@
+
+# groups.backups.firstRunGrace set apart from maxSuccessAge (#509).
+rule_files:
+- rules.yaml
+evaluation_interval: 1m
+tests:
+- name: 'firstRunGrace 72h: a never-successful CronJob created 51h ago does not fire yet'
+  interval: 1m
+  input_series:
+  - series: kube_cronjob_created{k8s_cluster_name="a",namespace="backup",cronjob="daily"}
+    values: 946500000x30
+  alert_rule_test:
+  - eval_time: 20m
+    groupname: platform-alerts.backups
+    alertname: CronJobNotSucceeding
+    exp_alerts: []
+- name: 'firstRunGrace 72h: created 80h ago fires'
+  interval: 1m
+  input_series:
+  - series: kube_cronjob_created{k8s_cluster_name="a",namespace="backup",cronjob="daily"}
+    values: 946396800x30
+  alert_rule_test:
+  - eval_time: 20m
+    groupname: platform-alerts.backups
+    alertname: CronJobNotSucceeding
+    exp_alerts:
+    - exp_labels:
+        severity: critical
+        k8s_cluster_name: a
+        namespace: backup
+        cronjob: daily
+      exp_annotations:
+        description: No successful run in 26h, or none at all in the 72h since it was created. A job that has stopped being scheduled, or never started, produces no failures at all, so this is the only rule that can see it. Check that the CronJob exists, is not suspended, and that its last Job completed.
+        summary: CronJob backup/daily has not succeeded within 26h
+- name: 'firstRunGrace does not move the success age: a 30h-old success still fires'
+  interval: 1m
+  input_series:
+  - series: kube_cronjob_created{k8s_cluster_name="a",namespace="backup",cronjob="daily"}
+    values: 946500000x30
+  - series: kube_cronjob_status_last_successful_time{k8s_cluster_name="a",namespace="backup",cronjob="daily"}
+    values: 946576800x30
+  alert_rule_test:
+  - eval_time: 20m
+    groupname: platform-alerts.backups
+    alertname: CronJobNotSucceeding
+    exp_alerts:
+    - exp_labels:
+        severity: critical
+        k8s_cluster_name: a
+        namespace: backup
+        cronjob: daily
+      exp_annotations:
+        description: No successful run in 26h, or none at all in the 72h since it was created. A job that has stopped being scheduled, or never started, produces no failures at all, so this is the only rule that can see it. Check that the CronJob exists, is not suspended, and that its last Job completed.
+        summary: CronJob backup/daily has not succeeded within 26h
