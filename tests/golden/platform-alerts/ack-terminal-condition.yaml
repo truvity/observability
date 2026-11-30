@@ -1,0 +1,214 @@
+---
+# Source: platform-alerts/templates/vmrule.yaml
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMRule
+metadata:
+  name: platform-alerts
+  labels:
+    app.kubernetes.io/name: platform-alerts
+    app.kubernetes.io/instance: platform-alerts
+    app.kubernetes.io/managed-by: Helm
+    observability.truvity.io/evaluator: metrics
+    observability.truvity.io/rule-type: alert
+spec:
+  groups:
+    - name: platform-alerts.ack
+      interval: 1m
+      rules:
+        # An AWS Controllers for Kubernetes controller none of whose replicas
+        # answers.
+        #
+        # ACK controllers are what makes AWS resources converge on their
+        # Kubernetes objects, and a down controller is silent otherwise: the
+        # objects stay as they were. The rule is per controller (`job` is
+        # `<namespace>/<PodMonitor>`), not per pod: with `replicas: 2` and
+        # leader election the other replica holds or takes the lease and keeps
+        # reconciling, so one pod down is ACKControllerReplicaDown below.
+        - alert: ACKControllerDown
+          expr: >-
+            max by (k8s_cluster_name, namespace, job) (up{namespace=~"ack-.*"}) == 0
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: "No replica of the ACK controller {{ $labels.job }} has answered its scrape for 5m"
+            description: >-
+              No pod of the controller {{ $labels.job }} answers its metrics
+              scrape: they are down, crash-looping or not ready. AWS resources
+              it owns are not being created, updated or deleted. Check the pods
+              in {{ $labels.namespace }}, their events and their logs.
+            runbook_url: "https://runbooks.example.com/ACKControllerDown"
+        # One replica of a controller that does not answer while another one
+        # does.
+        #
+        # With leader election the answering replica holds or takes the lease
+        # and reconciling goes on, so this is a warning: the controller has
+        # lost its spare. When no replica answers, ACKControllerDown fires
+        # instead, not both. A pod that keeps restarting is the restarts
+        # group's (or the vendored pack's KubePodCrashLooping).
+        - alert: ACKControllerReplicaDown
+          expr: >-
+            (max by (k8s_cluster_name, namespace, job, pod) (up{namespace=~"ack-.*"}) == 0)
+            unless on (k8s_cluster_name, namespace, job)
+            (max by (k8s_cluster_name, namespace, job) (up{namespace=~"ack-.*"}) == 0)
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "The ACK controller pod {{ $labels.pod }} in {{ $labels.namespace }} has not answered its scrape for 5m"
+            description: >-
+              The pod {{ $labels.pod }} does not answer its metrics scrape,
+              while another replica of {{ $labels.job }} does. With leader
+              election that replica holds the lease and AWS resources still
+              converge, but the controller has no spare. Check the pod, its
+              events and its node.
+            runbook_url: "https://runbooks.example.com/ACKControllerReplicaDown"
+        # A controller that is not reporting at all.
+        #
+        # With no `expectedNamespaces`, a controller that reported within
+        # `absentLookback` and no longer does fires per cluster and per
+        # namespace; "no ACK controller reports at all" fires through the
+        # whole-store `absent()`. Name the controllers' namespaces
+        # (`expectedNamespaces`) to also catch one that never came up.
+        - alert: ACKControllerAbsent
+          expr: >-
+            (group by (k8s_cluster_name, namespace) (max_over_time(up{namespace=~"ack-.*", k8s_cluster_name!=""}[1d])) unless group by (k8s_cluster_name, namespace) (up{namespace=~"ack-.*", k8s_cluster_name!=""})) or (absent(up{namespace=~"ack-.*"}) unless on() group(max_over_time(up{namespace=~"ack-.*"}[1d])))
+          for: 10m
+          labels:
+            severity: critical
+          annotations:
+            summary: "An ACK controller has not been scraped for 10m{{ with $labels.k8s_cluster_name }} on cluster {{ . }}{{ end }}"
+            description: >-
+              No `up` series has been seen for an ACK controller in
+              10m{{ with $labels.k8s_cluster_name }} on cluster {{ . }}{{ end }}: its Deployment is gone, its pod is not
+              scheduled, or the PodMonitor is no longer applied. AWS resources
+              it owns are not being reconciled.
+            runbook_url: "https://runbooks.example.com/ACKControllerAbsent"
+        # Reconciles that ended in an error and will be retried.
+        #
+        # controller-runtime pre-initialises the counter at 0 for every
+        # controller, so `increase` sees the first error. `for` equal to the
+        # window means one isolated error never fires: errors must keep
+        # arriving.
+        - alert: ACKReconcileErrors
+          expr: >-
+            sum by (k8s_cluster_name, namespace, controller) (
+              increase(controller_runtime_reconcile_errors_total{namespace=~"ack-.*"}[15m])
+            ) > 0
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: "ACK controller {{ $labels.namespace }} keeps failing to reconcile {{ $labels.controller }}"
+            description: >-
+              The controller in {{ $labels.namespace }} has recorded reconcile
+              errors on {{ $labels.controller }} for 15m.
+              The resources are retried and may be failing on AWS permissions,
+              throttling or a bad spec: the controller's log names the
+              resource.
+            runbook_url: "https://runbooks.example.com/ACKReconcileErrors"
+        # Terminal reconcile errors: an EVENT, not a state.
+        #
+        # A terminal error is one the controller will not retry (an invalid
+        # spec, a name that is taken). The counter only moves when the error
+        # is first found, so the alert lasts `window` and then resolves with
+        # the resource possibly still broken: "resolved" here means only "no
+        # new terminal error within the window". The `ACK.Terminal` condition
+        # on the object is what stays; `terminalCondition` below alerts on
+        # that, per object.
+        - alert: ACKTerminalReconcileErrors
+          expr: >-
+            sum by (k8s_cluster_name, namespace, controller) (
+              increase(controller_runtime_terminal_reconcile_errors_total{namespace=~"ack-.*"}[1h])
+            ) > 0
+          for: 1m
+          labels:
+            severity: warning
+          annotations:
+            summary: "ACK controller {{ $labels.namespace }} hit a new terminal error on {{ $labels.controller }}"
+            description: >-
+              The terminal-error counter of {{ $labels.controller }} in
+              {{ $labels.namespace }} rose within the last
+              1h: a resource of that kind reached
+              an error the controller will not retry. This alert resolves
+              once no NEW terminal error has been counted for
+              1h, which is not evidence that the
+              resource recovered. `kubectl get` the resources of that kind and
+              read their `ACK.Terminal` condition; that condition, not this
+              alert, says whether one is still broken (ACKResourceTerminal
+              tracks it per object).
+            runbook_url: "https://runbooks.example.com/ACKTerminalReconcileErrors"
+        # An ACK resource that carries ACK.Terminal=True: a STATE, per object.
+        #
+        # `ack_resource_condition` is kube-state-metrics' customResourceState
+        # (charts/observability-emitters
+        # `kubeStateMetrics.customResources.ack`): one series per condition
+        # currently on each object of the listed ACK API groups, 1 when the
+        # condition's status is True. `customresource_kind` comes from
+        # kube-state-metrics itself, `namespace` and `name` from the object.
+        # The alert lasts as long as the condition does, and each object is
+        # its own alert, so one recovering does not resolve another.
+        # Deleting the object removes its series and resolves its alert
+        # (nothing is left to fix); the exporter stopping is
+        # ACKResourceConditionsAbsent's, not a silent resolve of this one.
+        - alert: ACKResourceTerminal
+          expr: >-
+            max by (k8s_cluster_name, customresource_group, customresource_kind, namespace, name) (
+              ack_resource_condition{type="ACK.Terminal"}
+            ) == 1
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: "ACK {{ $labels.customresource_kind }} {{ $labels.namespace }}/{{ $labels.name }} is in a terminal state"
+            description: >-
+              The {{ $labels.customresource_kind }} {{ $labels.name }} in
+              {{ $labels.namespace }} has carried the condition
+              ACK.Terminal=True for 15m: its controller will not
+              retry it until its spec changes. Read the condition's message
+              (`kubectl -n {{ $labels.namespace }} get
+              {{ $labels.customresource_kind }} {{ $labels.name }} -o yaml`),
+              fix the spec or the AWS side it names, or delete the object.
+              This alert resolves when the condition clears or the object is
+              deleted.
+            runbook_url: "https://runbooks.example.com/ACKResourceTerminal"
+        # The deadman for ACKResourceTerminal: kube-state-metrics no longer
+        # exports any ACK resource condition. Every ACK object carries at
+        # least ACK.ResourceSynced, so on a cluster that holds ACK objects
+        # the series is never legitimately empty; a cluster whose last ACK
+        # object was deleted fires this too, by design (silence it there).
+        - alert: ACKResourceConditionsAbsent
+          expr: >-
+            (group by (k8s_cluster_name) (max_over_time(ack_resource_condition{k8s_cluster_name!=""}[1d])) unless group by (k8s_cluster_name) (ack_resource_condition{k8s_cluster_name!=""})) or (absent(ack_resource_condition) unless on() group(max_over_time(ack_resource_condition[1d])))
+          for: 30m
+          labels:
+            severity: warning
+          annotations:
+            summary: "kube-state-metrics has not exported ACK resource conditions for 30m{{ with $labels.k8s_cluster_name }} on cluster {{ . }}{{ end }}"
+            description: >-
+              ack_resource_condition has not been seen in 30m{{ with $labels.k8s_cluster_name }} on cluster {{ . }}{{ end }},
+              so ACKResourceTerminal cannot fire even if an object is stuck.
+              Check that `kubeStateMetrics.customResources.ack` is on in
+              observability-emitters with the controllers' API groups
+              listed, and that kube-state-metrics is scraped.
+            runbook_url: "https://runbooks.example.com/ACKResourceConditionsAbsent"
+        # A controller that panicked in a reconcile.
+        #
+        # controller-runtime recovers the panic and counts it; the object is
+        # retried, and the bug is the controller's.
+        - alert: ACKReconcilePanics
+          expr: >-
+            sum by (k8s_cluster_name, namespace, controller) (
+              increase(controller_runtime_reconcile_panics_total{namespace=~"ack-.*"}[15m])
+            ) > 0
+          for: 1m
+          labels:
+            severity: warning
+          annotations:
+            summary: "ACK controller {{ $labels.namespace }} panicked while reconciling {{ $labels.controller }}"
+            description: >-
+              The controller in {{ $labels.namespace }} recovered from a
+              panic reconciling {{ $labels.controller }} within the last
+              15m. It is a defect in that controller version:
+              find the resource in the log and check for a newer release.
+            runbook_url: "https://runbooks.example.com/ACKReconcilePanics"

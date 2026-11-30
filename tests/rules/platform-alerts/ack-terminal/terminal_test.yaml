@@ -1,0 +1,154 @@
+# groups.ack terminal errors (#516): the counter alert is an event that
+# expires with its window; the opt-in ACKResourceTerminal is the per-object
+# state from kube-state-metrics' ack_resource_condition, with its own
+# deadman for missing telemetry.
+rule_files:
+- rules.yaml
+evaluation_interval: 1m
+tests:
+- name: '#516 reproducer, corrected: the event alert expires, the object stays represented'
+  interval: 1m
+  input_series:
+  - series: 'controller_runtime_terminal_reconcile_errors_total{k8s_cluster_name="a",namespace="ack-example",controller="bucket"}'
+    values: 0x5 1x100
+  - series: 'ack_resource_condition{k8s_cluster_name="a",customresource_group="s3.services.k8s.aws",customresource_kind="Bucket",customresource_version="v1alpha1",namespace="app",name="b1",type="ACK.Terminal"}'
+    values: 0x5 1x100
+  alert_rule_test:
+  - eval_time: 20m
+    groupname: platform-alerts.ack
+    alertname: ACKTerminalReconcileErrors
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        k8s_cluster_name: a
+        namespace: ack-example
+        controller: bucket
+      exp_annotations:
+        summary: ACK controller ack-example hit a new terminal error on bucket
+        description: 'The terminal-error counter of bucket in ack-example rose within the last 1h: a resource of that kind reached an error the controller will not retry. This alert resolves once no NEW terminal error has been counted for 1h, which is not evidence that the resource recovered. `kubectl get` the resources of that kind and read their `ACK.Terminal` condition; that condition, not this alert, says whether one is still broken (ACKResourceTerminal tracks it per object).'
+  - eval_time: 80m
+    groupname: platform-alerts.ack
+    alertname: ACKTerminalReconcileErrors
+    exp_alerts: []
+  - eval_time: 80m
+    groupname: platform-alerts.ack
+    alertname: ACKResourceTerminal
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        k8s_cluster_name: a
+        customresource_group: s3.services.k8s.aws
+        customresource_kind: Bucket
+        namespace: app
+        name: b1
+      exp_annotations:
+        summary: ACK Bucket app/b1 is in a terminal state
+        description: 'The Bucket b1 in app has carried the condition ACK.Terminal=True for 15m: its controller will not retry it until its spec changes. Read the condition''s message (`kubectl -n app get Bucket b1 -o yaml`), fix the spec or the AWS side it names, or delete the object. This alert resolves when the condition clears or the object is deleted.'
+- name: clearing the condition resolves the object's alert; one recovery leaves another broken object alone
+  interval: 1m
+  input_series:
+  - series: 'ack_resource_condition{k8s_cluster_name="a",customresource_group="s3.services.k8s.aws",customresource_kind="Bucket",customresource_version="v1alpha1",namespace="app",name="b1",type="ACK.Terminal"}'
+    values: 1x60
+  - series: 'ack_resource_condition{k8s_cluster_name="a",customresource_group="s3.services.k8s.aws",customresource_kind="Bucket",customresource_version="v1alpha1",namespace="app",name="b2",type="ACK.Terminal"}'
+    values: 1x25 0x35
+  - series: 'ack_resource_condition{k8s_cluster_name="a",customresource_group="s3.services.k8s.aws",customresource_kind="Bucket",customresource_version="v1alpha1",namespace="app",name="b3",type="ACK.ResourceSynced"}'
+    values: 1x60
+  alert_rule_test:
+  - eval_time: 20m
+    groupname: platform-alerts.ack
+    alertname: ACKResourceTerminal
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        k8s_cluster_name: a
+        customresource_group: s3.services.k8s.aws
+        customresource_kind: Bucket
+        namespace: app
+        name: b1
+      exp_annotations:
+        summary: ACK Bucket app/b1 is in a terminal state
+        description: 'The Bucket b1 in app has carried the condition ACK.Terminal=True for 15m: its controller will not retry it until its spec changes. Read the condition''s message (`kubectl -n app get Bucket b1 -o yaml`), fix the spec or the AWS side it names, or delete the object. This alert resolves when the condition clears or the object is deleted.'
+    - exp_labels:
+        severity: warning
+        k8s_cluster_name: a
+        customresource_group: s3.services.k8s.aws
+        customresource_kind: Bucket
+        namespace: app
+        name: b2
+      exp_annotations:
+        summary: ACK Bucket app/b2 is in a terminal state
+        description: 'The Bucket b2 in app has carried the condition ACK.Terminal=True for 15m: its controller will not retry it until its spec changes. Read the condition''s message (`kubectl -n app get Bucket b2 -o yaml`), fix the spec or the AWS side it names, or delete the object. This alert resolves when the condition clears or the object is deleted.'
+  - eval_time: 50m
+    groupname: platform-alerts.ack
+    alertname: ACKResourceTerminal
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        k8s_cluster_name: a
+        customresource_group: s3.services.k8s.aws
+        customresource_kind: Bucket
+        namespace: app
+        name: b1
+      exp_annotations:
+        summary: ACK Bucket app/b1 is in a terminal state
+        description: 'The Bucket b1 in app has carried the condition ACK.Terminal=True for 15m: its controller will not retry it until its spec changes. Read the condition''s message (`kubectl -n app get Bucket b1 -o yaml`), fix the spec or the AWS side it names, or delete the object. This alert resolves when the condition clears or the object is deleted.'
+- name: a terminal condition shorter than the hold never fires
+  interval: 1m
+  input_series:
+  - series: 'ack_resource_condition{k8s_cluster_name="a",customresource_group="s3.services.k8s.aws",customresource_kind="Bucket",customresource_version="v1alpha1",namespace="app",name="b1",type="ACK.Terminal"}'
+    values: 1x10 0x30
+  alert_rule_test:
+  - eval_time: 12m
+    groupname: platform-alerts.ack
+    alertname: ACKResourceTerminal
+    exp_alerts: []
+- name: deleting the object resolves its alert while the other objects keep reporting (no deadman)
+  interval: 1m
+  input_series:
+  - series: 'ack_resource_condition{k8s_cluster_name="a",customresource_group="iam.services.k8s.aws",customresource_kind="Role",customresource_version="v1alpha1",namespace="app",name="r1",type="ACK.Terminal"}'
+    values: 1x30
+  - series: 'ack_resource_condition{k8s_cluster_name="a",customresource_group="iam.services.k8s.aws",customresource_kind="Role",customresource_version="v1alpha1",namespace="app",name="r2",type="ACK.ResourceSynced"}'
+    values: 1x90
+  alert_rule_test:
+  - eval_time: 25m
+    groupname: platform-alerts.ack
+    alertname: ACKResourceTerminal
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        k8s_cluster_name: a
+        customresource_group: iam.services.k8s.aws
+        customresource_kind: Role
+        namespace: app
+        name: r1
+      exp_annotations:
+        summary: ACK Role app/r1 is in a terminal state
+        description: 'The Role r1 in app has carried the condition ACK.Terminal=True for 15m: its controller will not retry it until its spec changes. Read the condition''s message (`kubectl -n app get Role r1 -o yaml`), fix the spec or the AWS side it names, or delete the object. This alert resolves when the condition clears or the object is deleted.'
+  - eval_time: 60m
+    groupname: platform-alerts.ack
+    alertname: ACKResourceTerminal
+    exp_alerts: []
+  - eval_time: 60m
+    groupname: platform-alerts.ack
+    alertname: ACKResourceConditionsAbsent
+    exp_alerts: []
+- name: missing condition telemetry is the deadman, not a silent recovery
+  interval: 1m
+  input_series:
+  - series: 'ack_resource_condition{k8s_cluster_name="a",customresource_group="iam.services.k8s.aws",customresource_kind="Role",customresource_version="v1alpha1",namespace="app",name="r1",type="ACK.Terminal"}'
+    values: 1x30
+  - series: 'ack_resource_condition{k8s_cluster_name="a",customresource_group="iam.services.k8s.aws",customresource_kind="Role",customresource_version="v1alpha1",namespace="app",name="r2",type="ACK.ResourceSynced"}'
+    values: 1x30
+  - series: 'ack_resource_condition{k8s_cluster_name="b",customresource_group="iam.services.k8s.aws",customresource_kind="Role",customresource_version="v1alpha1",namespace="app",name="r1",type="ACK.ResourceSynced"}'
+    values: 1x90
+  alert_rule_test:
+  - eval_time: 80m
+    groupname: platform-alerts.ack
+    alertname: ACKResourceConditionsAbsent
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        k8s_cluster_name: a
+      exp_annotations:
+        summary: kube-state-metrics has not exported ACK resource conditions for 30m on cluster a
+        description: ack_resource_condition has not been seen in 30m on cluster a, so ACKResourceTerminal cannot fire even if an object is stuck. Check that `kubeStateMetrics.customResources.ack` is on in observability-emitters with the controllers' API groups listed, and that kube-state-metrics is scraped.

@@ -1,0 +1,16 @@
+# groups.nats with the opt-in stalled-consumer rule (#517); consumers
+# named nightly-* are batch consumers, excluded by policy.
+groups:
+  backups:
+    enabled: false
+  writePath:
+    enabled: false
+  volumes:
+    enabled: false
+  storeLimits:
+    enabled: false
+  nats:
+    enabled: true
+    stalled:
+      enabled: true
+      excludeConsumers: nightly-.*

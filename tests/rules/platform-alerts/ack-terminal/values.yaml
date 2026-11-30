@@ -1,0 +1,14 @@
+# groups.ack with the opt-in per-object terminal-condition alert (#516).
+groups:
+  backups:
+    enabled: false
+  writePath:
+    enabled: false
+  volumes:
+    enabled: false
+  storeLimits:
+    enabled: false
+  ack:
+    enabled: true
+    terminalCondition:
+      enabled: true

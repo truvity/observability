@@ -629,6 +629,8 @@ groups:
   #   nats_server_total_streams{meta_leader}   jsz: server labels
   #   nats_stream_total_messages{stream_leader} jsz: stream labels
   #   nats_consumer_num_pending                jsz: consumer backlog
+  #   nats_consumer_num_ack_pending            jsz: delivered, not acked
+  #   nats_consumer_ack_floor_consumer_seq     jsz: ack floor (progress)
   #   nats_varz_slow_consumers                 varz: cumulative count
   #   nats_varz_jetstream_stats_storage / _config_max_storage   varz
   # Memory has no metric of the broker's own and is computed from cadvisor
@@ -659,6 +661,31 @@ groups:
       # window, so a trickle of a few pending messages never alerts.
       minPending: 100
       for: 5m
+    # NATSConsumerStalled: a consumer whose outstanding work (pending plus
+    # ack-pending) stayed above `minPending` for the whole `window` while
+    # its ack floor did not move, whether or not the backlog grew. Reads
+    #   nats_consumer_num_pending, nats_consumer_num_ack_pending,
+    #   nats_consumer_ack_floor_consumer_seq   jsz: consumer
+    # (prometheus-nats-exporter `-jsz=all` or `consumers`, read off a live
+    # store). Off by default: a consumer drained in batches, or paused on
+    # purpose, looks stalled between runs, so name those below first.
+    stalled:
+      enabled: false
+      # -- Window over which the work must stay outstanding and the ack
+      # floor must not move. Longer than the longest pause a healthy
+      # consumer takes between acks.
+      window: 30m
+      # -- Outstanding messages (pending + ack-pending) that must never be
+      # dropped under during the window.
+      minPending: 100
+      for: 15m
+      # -- A regular expression over `consumer_name` of consumers that are
+      # paused or processed in batches on purpose. Empty: none excluded.
+      excludeConsumers: ""
+      # -- The same, over `stream_name`.
+      excludeStreams: ""
+      # -- Severity of NATSConsumerStalled.
+      severity: warning
     slowConsumers:
       window: 10m
       for: 5m
@@ -752,11 +779,18 @@ groups:
     # -- A regular expression over the webhook's `job` (the Service name its
     # ServiceMonitor scrapes through).
     webhookJob: external-secrets-webhook.*
-    # -- Severity of the webhook alerts: both webhooks fail closed, so while
-    # it is down every write of an ExternalSecret or a store is refused.
+    # -- Severity of ESOWebhookDown (no replica of a webhook Service answers
+    # its scrape) and ESOWebhookAbsent (a webhook Service stopped
+    # reporting): both webhooks fail closed, so with no ready endpoint every
+    # write of an ExternalSecret or a store is refused.
     severity: critical
-    # -- Severity of everything else in the group.
+    # -- Severity of ESOWebhookReplicaDown (one webhook pod down while
+    # another replica of the same Service answers) and of everything else in
+    # the group.
     warningSeverity: warning
+    # -- How long the webhook (ESOWebhookDown), one of its replicas
+    # (ESOWebhookReplicaDown) or its series (ESOWebhookAbsent) must be gone
+    # before the alert fires.
     webhookDownFor: 5m
     notReadyFor: 15m
     storeNotReadyFor: 10m
@@ -807,9 +841,37 @@ groups:
       for: 15m
     terminalErrors:
       # -- A terminal error is counted once, when found, so the alert lasts
-      # `window` after it.
+      # `window` after it and then resolves: "no new terminal error within
+      # the window", not "the resource recovered". `terminalCondition`
+      # below is the per-object state.
       window: 1h
       for: 1m
+    # ACKResourceTerminal: one alert per ACK object (kind, namespace, name)
+    # that carries the condition `ACK.Terminal=True`, for as long as it does,
+    # plus its deadman ACKResourceConditionsAbsent.
+    #
+    # Off by default. Reads
+    #   ack_resource_condition{customresource_group, customresource_kind,
+    #                          namespace, name, type}
+    # from kube-state-metrics' `customResourceState`, produced by
+    # charts/observability-emitters' `kubeStateMetrics.customResources.ack`
+    # (list the controllers' API groups there). Turn both on together: this
+    # rule without the producer only fires its deadman.
+    terminalCondition:
+      enabled: false
+      # -- A regular expression over the OBJECTS' namespaces (not the
+      # controllers'). Empty: every namespace.
+      namespace: ""
+      # -- How long the condition must stay True. A terminal condition set
+      # while a spec is being edited clears on the next edit.
+      for: 15m
+      # -- Severity of ACKResourceTerminal: one object needs a human, the
+      # controller still serves every other one.
+      severity: warning
+      # -- How long no ACK resource condition can be exported before
+      # ACKResourceConditionsAbsent. Fires also where the last ACK object
+      # was deleted.
+      absentFor: 30m
     panics:
       window: 15m
       for: 1m

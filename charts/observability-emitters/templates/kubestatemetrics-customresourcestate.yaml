@@ -76,6 +76,15 @@ newest failed Backup is newer than the newest completed one) and
 `CNPGBackupStuck` (the newest unfinished Backup is older than the threshold)
 compare. At most seven series per cluster.
 
+`ack_resource_condition` (the `ack` preset): the same Gauge shape over the
+status.conditions of every kind of each listed ACK API group, through
+kube-state-metrics' wildcard `version: "*"` / `kind: "*"` (it discovers the
+kinds from the installed CRDs, which its own ClusterRole already lists and
+watches whenever customResourceState is on). kube-state-metrics adds
+`customresource_group`, `customresource_kind` and `customresource_version`
+to every series itself; `namespace` and `name` are the object's. No
+`reason` or `message` label: ACK writes free text there.
+
 `metricNamePrefix: ""` on all of them, explicit: unset, kube-state-metrics'
 own default prefixes every name with `kube_customresource_`; the empty
 string is what yields the plain names `charts/platform-alerts`'
@@ -94,7 +103,7 @@ data:
     kind: CustomResourceStateMetrics
     spec:
       resources:
-{{- if or (($customResources.kargo).enabled) (($customResources.nodeClaims).enabled) (($customResources.cnpg).enabled) }}
+{{- if or (($customResources.kargo).enabled) (($customResources.nodeClaims).enabled) (($customResources.cnpg).enabled) (($customResources.ack).enabled) }}
 {{- if ($customResources.kargo).enabled }}
         - groupVersionKind:
             group: kargo.akuity.io
@@ -230,6 +239,30 @@ data:
                 type: Gauge
                 gauge:
                   path: [metadata, creationTimestamp]
+{{- end }}
+{{- if ($customResources.ack).enabled }}
+{{- range $group := $customResources.ack.groups }}
+        - groupVersionKind:
+            group: {{ $group | quote }}
+            version: "*"
+            kind: "*"
+          metricNamePrefix: ""
+          labelsFromPath:
+            namespace: [metadata, namespace]
+            name: [metadata, name]
+          metrics:
+            - name: ack_resource_condition
+              help: >-
+                ACK resource status condition, from status.conditions: 1 if
+                the condition's own status is True, 0 if False or Unknown.
+              each:
+                type: Gauge
+                gauge:
+                  path: [status, conditions]
+                  labelsFromPath:
+                    type: ["type"]
+                  valueFrom: ["status"]
+{{- end }}
 {{- end }}
 {{- else }}
         []

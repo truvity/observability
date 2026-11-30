@@ -1,0 +1,350 @@
+# groups.nats.stalled (#517): material outstanding work with no ack-floor
+# progress, whether or not the backlog grows. Every consumer series comes
+# from three broker replicas, as the exporter sidecars report them.
+rule_files:
+- rules.yaml
+evaluation_interval: 1m
+tests:
+- name: '#517 reproducer, corrected: a large constant backlog with no progress is a stalled consumer (one alert for three replicas)'
+  interval: 1m
+  input_series:
+  - series: 'nats_consumer_num_pending{k8s_cluster_name="a",job="nats/nats",account="example",stream_name="orders",consumer_name="worker",pod="nats-0",is_consumer_leader="true"}'
+    values: 10000x90
+  - series: 'nats_consumer_num_ack_pending{k8s_cluster_name="a",job="nats/nats",account="example",stream_name="orders",consumer_name="worker",pod="nats-0",is_consumer_leader="true"}'
+    values: '0x90'
+  - series: 'nats_consumer_ack_floor_consumer_seq{k8s_cluster_name="a",job="nats/nats",account="example",stream_name="orders",consumer_name="worker",pod="nats-0",is_consumer_leader="true"}'
+    values: 500x90
+  - series: 'nats_consumer_num_pending{k8s_cluster_name="a",job="nats/nats",account="example",stream_name="orders",consumer_name="worker",pod="nats-1",is_consumer_leader="false"}'
+    values: 10000x90
+  - series: 'nats_consumer_num_ack_pending{k8s_cluster_name="a",job="nats/nats",account="example",stream_name="orders",consumer_name="worker",pod="nats-1",is_consumer_leader="false"}'
+    values: '0x90'
+  - series: 'nats_consumer_ack_floor_consumer_seq{k8s_cluster_name="a",job="nats/nats",account="example",stream_name="orders",consumer_name="worker",pod="nats-1",is_consumer_leader="false"}'
+    values: 500x90
+  - series: 'nats_consumer_num_pending{k8s_cluster_name="a",job="nats/nats",account="example",stream_name="orders",consumer_name="worker",pod="nats-2",is_consumer_leader="false"}'
+    values: 10000x90
+  - series: 'nats_consumer_num_ack_pending{k8s_cluster_name="a",job="nats/nats",account="example",stream_name="orders",consumer_name="worker",pod="nats-2",is_consumer_leader="false"}'
+    values: '0x90'
+  - series: 'nats_consumer_ack_floor_consumer_seq{k8s_cluster_name="a",job="nats/nats",account="example",stream_name="orders",consumer_name="worker",pod="nats-2",is_consumer_leader="false"}'
+    values: 500x90
+  alert_rule_test:
+  - eval_time: 60m
+    groupname: platform-alerts.nats
+    alertname: NATSConsumerStalled
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        k8s_cluster_name: a
+        account: example
+        stream_name: orders
+        consumer_name: worker
+      exp_annotations:
+        summary: NATS consumer orders/worker has made no progress for 30m
+        description: 'Consumer worker on stream orders (account example) has had more than 100 messages pending or awaiting an ack throughout the last 30m, and its ack floor has not moved in that window: nothing was processed to completion. The consuming service is down, not subscribed, or failing every message. Check it and `nats consumer info`; a consumer paused or drained in batches on purpose belongs in `groups.nats.stalled.excludeConsumers`.'
+  - eval_time: 60m
+    groupname: platform-alerts.nats
+    alertname: NATSConsumerBacklogGrowing
+    exp_alerts: []
+- name: a growing backlog stays the existing rule's
+  interval: 1m
+  input_series:
+  - series: 'nats_consumer_num_pending{k8s_cluster_name="a",job="nats/nats",account="example",stream_name="orders",consumer_name="worker",pod="nats-0",is_consumer_leader="true"}'
+    values: 200+10x90
+  - series: 'nats_consumer_num_ack_pending{k8s_cluster_name="a",job="nats/nats",account="example",stream_name="orders",consumer_name="worker",pod="nats-0",is_consumer_leader="true"}'
+    values: '0x90'
+  - series: 'nats_consumer_ack_floor_consumer_seq{k8s_cluster_name="a",job="nats/nats",account="example",stream_name="orders",consumer_name="worker",pod="nats-0",is_consumer_leader="true"}'
+    values: 500x90
+  - series: 'nats_consumer_num_pending{k8s_cluster_name="a",job="nats/nats",account="example",stream_name="orders",consumer_name="worker",pod="nats-1",is_consumer_leader="false"}'
+    values: 200+10x90
+  - series: 'nats_consumer_num_ack_pending{k8s_cluster_name="a",job="nats/nats",account="example",stream_name="orders",consumer_name="worker",pod="nats-1",is_consumer_leader="false"}'
+    values: '0x90'
+  - series: 'nats_consumer_ack_floor_consumer_seq{k8s_cluster_name="a",job="nats/nats",account="example",stream_name="orders",consumer_name="worker",pod="nats-1",is_consumer_leader="false"}'
+    values: 500x90
+  - series: 'nats_consumer_num_pending{k8s_cluster_name="a",job="nats/nats",account="example",stream_name="orders",consumer_name="worker",pod="nats-2",is_consumer_leader="false"}'
+    values: 200+10x90
+  - series: 'nats_consumer_num_ack_pending{k8s_cluster_name="a",job="nats/nats",account="example",stream_name="orders",consumer_name="worker",pod="nats-2",is_consumer_leader="false"}'
+    values: '0x90'
+  - series: 'nats_consumer_ack_floor_consumer_seq{k8s_cluster_name="a",job="nats/nats",account="example",stream_name="orders",consumer_name="worker",pod="nats-2",is_consumer_leader="false"}'
+    values: 500x90
+  alert_rule_test:
+  - eval_time: 40m
+    groupname: platform-alerts.nats
+    alertname: NATSConsumerBacklogGrowing
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        k8s_cluster_name: a
+        account: example
+        stream_name: orders
+        consumer_name: worker
+      exp_annotations:
+        summary: NATS consumer orders/worker backlog keeps growing
+        description: 'The backlog of consumer worker on stream orders (account example) has stayed above 100 messages for 15m and is larger than at the start of that window: the consumer is slower than the producers or has stopped. Check the consuming service and `nats consumer info`.'
+- name: an empty idle consumer never alerts
+  interval: 1m
+  input_series:
+  - series: 'nats_consumer_num_pending{k8s_cluster_name="a",job="nats/nats",account="example",stream_name="orders",consumer_name="idle",pod="nats-0",is_consumer_leader="true"}'
+    values: '0x90'
+  - series: 'nats_consumer_num_ack_pending{k8s_cluster_name="a",job="nats/nats",account="example",stream_name="orders",consumer_name="idle",pod="nats-0",is_consumer_leader="true"}'
+    values: '0x90'
+  - series: 'nats_consumer_ack_floor_consumer_seq{k8s_cluster_name="a",job="nats/nats",account="example",stream_name="orders",consumer_name="idle",pod="nats-0",is_consumer_leader="true"}'
+    values: 1234x90
+  - series: 'nats_consumer_num_pending{k8s_cluster_name="a",job="nats/nats",account="example",stream_name="orders",consumer_name="idle",pod="nats-1",is_consumer_leader="false"}'
+    values: '0x90'
+  - series: 'nats_consumer_num_ack_pending{k8s_cluster_name="a",job="nats/nats",account="example",stream_name="orders",consumer_name="idle",pod="nats-1",is_consumer_leader="false"}'
+    values: '0x90'
+  - series: 'nats_consumer_ack_floor_consumer_seq{k8s_cluster_name="a",job="nats/nats",account="example",stream_name="orders",consumer_name="idle",pod="nats-1",is_consumer_leader="false"}'
+    values: 1234x90
+  - series: 'nats_consumer_num_pending{k8s_cluster_name="a",job="nats/nats",account="example",stream_name="orders",consumer_name="idle",pod="nats-2",is_consumer_leader="false"}'
+    values: '0x90'
+  - series: 'nats_consumer_num_ack_pending{k8s_cluster_name="a",job="nats/nats",account="example",stream_name="orders",consumer_name="idle",pod="nats-2",is_consumer_leader="false"}'
+    values: '0x90'
+  - series: 'nats_consumer_ack_floor_consumer_seq{k8s_cluster_name="a",job="nats/nats",account="example",stream_name="orders",consumer_name="idle",pod="nats-2",is_consumer_leader="false"}'
+    values: 1234x90
+  alert_rule_test:
+  - eval_time: 60m
+    groupname: platform-alerts.nats
+    alertname: NATSConsumerStalled
+    exp_alerts: []
+- name: a consumer that keeps acknowledging under a steady backlog is healthy
+  interval: 1m
+  input_series:
+  - series: 'nats_consumer_num_pending{k8s_cluster_name="a",job="nats/nats",account="example",stream_name="orders",consumer_name="busy",pod="nats-0",is_consumer_leader="true"}'
+    values: 5000x90
+  - series: 'nats_consumer_num_ack_pending{k8s_cluster_name="a",job="nats/nats",account="example",stream_name="orders",consumer_name="busy",pod="nats-0",is_consumer_leader="true"}'
+    values: 50x90
+  - series: 'nats_consumer_ack_floor_consumer_seq{k8s_cluster_name="a",job="nats/nats",account="example",stream_name="orders",consumer_name="busy",pod="nats-0",is_consumer_leader="true"}'
+    values: 0+100x90
+  - series: 'nats_consumer_num_pending{k8s_cluster_name="a",job="nats/nats",account="example",stream_name="orders",consumer_name="busy",pod="nats-1",is_consumer_leader="false"}'
+    values: 5000x90
+  - series: 'nats_consumer_num_ack_pending{k8s_cluster_name="a",job="nats/nats",account="example",stream_name="orders",consumer_name="busy",pod="nats-1",is_consumer_leader="false"}'
+    values: 50x90
+  - series: 'nats_consumer_ack_floor_consumer_seq{k8s_cluster_name="a",job="nats/nats",account="example",stream_name="orders",consumer_name="busy",pod="nats-1",is_consumer_leader="false"}'
+    values: 0+100x90
+  - series: 'nats_consumer_num_pending{k8s_cluster_name="a",job="nats/nats",account="example",stream_name="orders",consumer_name="busy",pod="nats-2",is_consumer_leader="false"}'
+    values: 5000x90
+  - series: 'nats_consumer_num_ack_pending{k8s_cluster_name="a",job="nats/nats",account="example",stream_name="orders",consumer_name="busy",pod="nats-2",is_consumer_leader="false"}'
+    values: 50x90
+  - series: 'nats_consumer_ack_floor_consumer_seq{k8s_cluster_name="a",job="nats/nats",account="example",stream_name="orders",consumer_name="busy",pod="nats-2",is_consumer_leader="false"}'
+    values: 0+100x90
+  alert_rule_test:
+  - eval_time: 60m
+    groupname: platform-alerts.nats
+    alertname: NATSConsumerStalled
+    exp_alerts: []
+- name: a backlog that stays under minPending is not material
+  interval: 1m
+  input_series:
+  - series: 'nats_consumer_num_pending{k8s_cluster_name="a",job="nats/nats",account="example",stream_name="orders",consumer_name="trickle",pod="nats-0",is_consumer_leader="true"}'
+    values: 60x90
+  - series: 'nats_consumer_num_ack_pending{k8s_cluster_name="a",job="nats/nats",account="example",stream_name="orders",consumer_name="trickle",pod="nats-0",is_consumer_leader="true"}'
+    values: 30x90
+  - series: 'nats_consumer_ack_floor_consumer_seq{k8s_cluster_name="a",job="nats/nats",account="example",stream_name="orders",consumer_name="trickle",pod="nats-0",is_consumer_leader="true"}'
+    values: 7x90
+  - series: 'nats_consumer_num_pending{k8s_cluster_name="a",job="nats/nats",account="example",stream_name="orders",consumer_name="trickle",pod="nats-1",is_consumer_leader="false"}'
+    values: 60x90
+  - series: 'nats_consumer_num_ack_pending{k8s_cluster_name="a",job="nats/nats",account="example",stream_name="orders",consumer_name="trickle",pod="nats-1",is_consumer_leader="false"}'
+    values: 30x90
+  - series: 'nats_consumer_ack_floor_consumer_seq{k8s_cluster_name="a",job="nats/nats",account="example",stream_name="orders",consumer_name="trickle",pod="nats-1",is_consumer_leader="false"}'
+    values: 7x90
+  - series: 'nats_consumer_num_pending{k8s_cluster_name="a",job="nats/nats",account="example",stream_name="orders",consumer_name="trickle",pod="nats-2",is_consumer_leader="false"}'
+    values: 60x90
+  - series: 'nats_consumer_num_ack_pending{k8s_cluster_name="a",job="nats/nats",account="example",stream_name="orders",consumer_name="trickle",pod="nats-2",is_consumer_leader="false"}'
+    values: 30x90
+  - series: 'nats_consumer_ack_floor_consumer_seq{k8s_cluster_name="a",job="nats/nats",account="example",stream_name="orders",consumer_name="trickle",pod="nats-2",is_consumer_leader="false"}'
+    values: 7x90
+  alert_rule_test:
+  - eval_time: 60m
+    groupname: platform-alerts.nats
+    alertname: NATSConsumerStalled
+    exp_alerts: []
+- name: a batch consumer excluded by name follows policy, not the rule
+  interval: 1m
+  input_series:
+  - series: 'nats_consumer_num_pending{k8s_cluster_name="a",job="nats/nats",account="example",stream_name="orders",consumer_name="nightly-report",pod="nats-0",is_consumer_leader="true"}'
+    values: 10000x90
+  - series: 'nats_consumer_num_ack_pending{k8s_cluster_name="a",job="nats/nats",account="example",stream_name="orders",consumer_name="nightly-report",pod="nats-0",is_consumer_leader="true"}'
+    values: '0x90'
+  - series: 'nats_consumer_ack_floor_consumer_seq{k8s_cluster_name="a",job="nats/nats",account="example",stream_name="orders",consumer_name="nightly-report",pod="nats-0",is_consumer_leader="true"}'
+    values: 500x90
+  - series: 'nats_consumer_num_pending{k8s_cluster_name="a",job="nats/nats",account="example",stream_name="orders",consumer_name="nightly-report",pod="nats-1",is_consumer_leader="false"}'
+    values: 10000x90
+  - series: 'nats_consumer_num_ack_pending{k8s_cluster_name="a",job="nats/nats",account="example",stream_name="orders",consumer_name="nightly-report",pod="nats-1",is_consumer_leader="false"}'
+    values: '0x90'
+  - series: 'nats_consumer_ack_floor_consumer_seq{k8s_cluster_name="a",job="nats/nats",account="example",stream_name="orders",consumer_name="nightly-report",pod="nats-1",is_consumer_leader="false"}'
+    values: 500x90
+  - series: 'nats_consumer_num_pending{k8s_cluster_name="a",job="nats/nats",account="example",stream_name="orders",consumer_name="nightly-report",pod="nats-2",is_consumer_leader="false"}'
+    values: 10000x90
+  - series: 'nats_consumer_num_ack_pending{k8s_cluster_name="a",job="nats/nats",account="example",stream_name="orders",consumer_name="nightly-report",pod="nats-2",is_consumer_leader="false"}'
+    values: '0x90'
+  - series: 'nats_consumer_ack_floor_consumer_seq{k8s_cluster_name="a",job="nats/nats",account="example",stream_name="orders",consumer_name="nightly-report",pod="nats-2",is_consumer_leader="false"}'
+    values: 500x90
+  alert_rule_test:
+  - eval_time: 60m
+    groupname: platform-alerts.nats
+    alertname: NATSConsumerStalled
+    exp_alerts: []
+- name: delivered but never acknowledged (a redelivery loop) is stalled too
+  interval: 1m
+  input_series:
+  - series: 'nats_consumer_num_pending{k8s_cluster_name="a",job="nats/nats",account="example",stream_name="orders",consumer_name="poison",pod="nats-0",is_consumer_leader="true"}'
+    values: '0x90'
+  - series: 'nats_consumer_num_ack_pending{k8s_cluster_name="a",job="nats/nats",account="example",stream_name="orders",consumer_name="poison",pod="nats-0",is_consumer_leader="true"}'
+    values: 1000x90
+  - series: 'nats_consumer_ack_floor_consumer_seq{k8s_cluster_name="a",job="nats/nats",account="example",stream_name="orders",consumer_name="poison",pod="nats-0",is_consumer_leader="true"}'
+    values: 42x90
+  - series: 'nats_consumer_num_pending{k8s_cluster_name="a",job="nats/nats",account="example",stream_name="orders",consumer_name="poison",pod="nats-1",is_consumer_leader="false"}'
+    values: '0x90'
+  - series: 'nats_consumer_num_ack_pending{k8s_cluster_name="a",job="nats/nats",account="example",stream_name="orders",consumer_name="poison",pod="nats-1",is_consumer_leader="false"}'
+    values: 1000x90
+  - series: 'nats_consumer_ack_floor_consumer_seq{k8s_cluster_name="a",job="nats/nats",account="example",stream_name="orders",consumer_name="poison",pod="nats-1",is_consumer_leader="false"}'
+    values: 42x90
+  - series: 'nats_consumer_num_pending{k8s_cluster_name="a",job="nats/nats",account="example",stream_name="orders",consumer_name="poison",pod="nats-2",is_consumer_leader="false"}'
+    values: '0x90'
+  - series: 'nats_consumer_num_ack_pending{k8s_cluster_name="a",job="nats/nats",account="example",stream_name="orders",consumer_name="poison",pod="nats-2",is_consumer_leader="false"}'
+    values: 1000x90
+  - series: 'nats_consumer_ack_floor_consumer_seq{k8s_cluster_name="a",job="nats/nats",account="example",stream_name="orders",consumer_name="poison",pod="nats-2",is_consumer_leader="false"}'
+    values: 42x90
+  alert_rule_test:
+  - eval_time: 60m
+    groupname: platform-alerts.nats
+    alertname: NATSConsumerStalled
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        k8s_cluster_name: a
+        account: example
+        stream_name: orders
+        consumer_name: poison
+      exp_annotations:
+        summary: NATS consumer orders/poison has made no progress for 30m
+        description: 'Consumer poison on stream orders (account example) has had more than 100 messages pending or awaiting an ack throughout the last 30m, and its ack floor has not moved in that window: nothing was processed to completion. The consuming service is down, not subscribed, or failing every message. Check it and `nats consumer info`; a consumer paused or drained in batches on purpose belongs in `groups.nats.stalled.excludeConsumers`.'
+- name: producers going quiet does not resolve it; the ack floor moving does
+  interval: 1m
+  input_series:
+  - series: 'nats_consumer_num_pending{k8s_cluster_name="a",job="nats/nats",account="example",stream_name="orders",consumer_name="worker",pod="nats-0",is_consumer_leader="true"}'
+    values: 10000x60 10000-100x30
+  - series: 'nats_consumer_num_ack_pending{k8s_cluster_name="a",job="nats/nats",account="example",stream_name="orders",consumer_name="worker",pod="nats-0",is_consumer_leader="true"}'
+    values: '0x90'
+  - series: 'nats_consumer_ack_floor_consumer_seq{k8s_cluster_name="a",job="nats/nats",account="example",stream_name="orders",consumer_name="worker",pod="nats-0",is_consumer_leader="true"}'
+    values: 500x60 500+100x30
+  - series: 'nats_consumer_num_pending{k8s_cluster_name="a",job="nats/nats",account="example",stream_name="orders",consumer_name="worker",pod="nats-1",is_consumer_leader="false"}'
+    values: 10000x60 10000-100x30
+  - series: 'nats_consumer_num_ack_pending{k8s_cluster_name="a",job="nats/nats",account="example",stream_name="orders",consumer_name="worker",pod="nats-1",is_consumer_leader="false"}'
+    values: '0x90'
+  - series: 'nats_consumer_ack_floor_consumer_seq{k8s_cluster_name="a",job="nats/nats",account="example",stream_name="orders",consumer_name="worker",pod="nats-1",is_consumer_leader="false"}'
+    values: 500x60 500+100x30
+  - series: 'nats_consumer_num_pending{k8s_cluster_name="a",job="nats/nats",account="example",stream_name="orders",consumer_name="worker",pod="nats-2",is_consumer_leader="false"}'
+    values: 10000x60 10000-100x30
+  - series: 'nats_consumer_num_ack_pending{k8s_cluster_name="a",job="nats/nats",account="example",stream_name="orders",consumer_name="worker",pod="nats-2",is_consumer_leader="false"}'
+    values: '0x90'
+  - series: 'nats_consumer_ack_floor_consumer_seq{k8s_cluster_name="a",job="nats/nats",account="example",stream_name="orders",consumer_name="worker",pod="nats-2",is_consumer_leader="false"}'
+    values: 500x60 500+100x30
+  alert_rule_test:
+  - eval_time: 59m
+    groupname: platform-alerts.nats
+    alertname: NATSConsumerStalled
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        k8s_cluster_name: a
+        account: example
+        stream_name: orders
+        consumer_name: worker
+      exp_annotations:
+        summary: NATS consumer orders/worker has made no progress for 30m
+        description: 'Consumer worker on stream orders (account example) has had more than 100 messages pending or awaiting an ack throughout the last 30m, and its ack floor has not moved in that window: nothing was processed to completion. The consuming service is down, not subscribed, or failing every message. Check it and `nats consumer info`; a consumer paused or drained in batches on purpose belongs in `groups.nats.stalled.excludeConsumers`.'
+  - eval_time: 65m
+    groupname: platform-alerts.nats
+    alertname: NATSConsumerStalled
+    exp_alerts: []
+- name: consumer identities stay apart across clusters and accounts
+  interval: 1m
+  input_series:
+  - series: 'nats_consumer_num_pending{k8s_cluster_name="a",job="nats/nats",account="one",stream_name="orders",consumer_name="worker",pod="nats-0",is_consumer_leader="true"}'
+    values: 10000x90
+  - series: 'nats_consumer_num_ack_pending{k8s_cluster_name="a",job="nats/nats",account="one",stream_name="orders",consumer_name="worker",pod="nats-0",is_consumer_leader="true"}'
+    values: '0x90'
+  - series: 'nats_consumer_ack_floor_consumer_seq{k8s_cluster_name="a",job="nats/nats",account="one",stream_name="orders",consumer_name="worker",pod="nats-0",is_consumer_leader="true"}'
+    values: 500x90
+  - series: 'nats_consumer_num_pending{k8s_cluster_name="a",job="nats/nats",account="one",stream_name="orders",consumer_name="worker",pod="nats-1",is_consumer_leader="false"}'
+    values: 10000x90
+  - series: 'nats_consumer_num_ack_pending{k8s_cluster_name="a",job="nats/nats",account="one",stream_name="orders",consumer_name="worker",pod="nats-1",is_consumer_leader="false"}'
+    values: '0x90'
+  - series: 'nats_consumer_ack_floor_consumer_seq{k8s_cluster_name="a",job="nats/nats",account="one",stream_name="orders",consumer_name="worker",pod="nats-1",is_consumer_leader="false"}'
+    values: 500x90
+  - series: 'nats_consumer_num_pending{k8s_cluster_name="a",job="nats/nats",account="one",stream_name="orders",consumer_name="worker",pod="nats-2",is_consumer_leader="false"}'
+    values: 10000x90
+  - series: 'nats_consumer_num_ack_pending{k8s_cluster_name="a",job="nats/nats",account="one",stream_name="orders",consumer_name="worker",pod="nats-2",is_consumer_leader="false"}'
+    values: '0x90'
+  - series: 'nats_consumer_ack_floor_consumer_seq{k8s_cluster_name="a",job="nats/nats",account="one",stream_name="orders",consumer_name="worker",pod="nats-2",is_consumer_leader="false"}'
+    values: 500x90
+  - series: 'nats_consumer_num_pending{k8s_cluster_name="b",job="nats/nats",account="one",stream_name="orders",consumer_name="worker",pod="nats-0",is_consumer_leader="true"}'
+    values: 10000x90
+  - series: 'nats_consumer_num_ack_pending{k8s_cluster_name="b",job="nats/nats",account="one",stream_name="orders",consumer_name="worker",pod="nats-0",is_consumer_leader="true"}'
+    values: '0x90'
+  - series: 'nats_consumer_ack_floor_consumer_seq{k8s_cluster_name="b",job="nats/nats",account="one",stream_name="orders",consumer_name="worker",pod="nats-0",is_consumer_leader="true"}'
+    values: 0+100x90
+  - series: 'nats_consumer_num_pending{k8s_cluster_name="b",job="nats/nats",account="one",stream_name="orders",consumer_name="worker",pod="nats-1",is_consumer_leader="false"}'
+    values: 10000x90
+  - series: 'nats_consumer_num_ack_pending{k8s_cluster_name="b",job="nats/nats",account="one",stream_name="orders",consumer_name="worker",pod="nats-1",is_consumer_leader="false"}'
+    values: '0x90'
+  - series: 'nats_consumer_ack_floor_consumer_seq{k8s_cluster_name="b",job="nats/nats",account="one",stream_name="orders",consumer_name="worker",pod="nats-1",is_consumer_leader="false"}'
+    values: 0+100x90
+  - series: 'nats_consumer_num_pending{k8s_cluster_name="b",job="nats/nats",account="one",stream_name="orders",consumer_name="worker",pod="nats-2",is_consumer_leader="false"}'
+    values: 10000x90
+  - series: 'nats_consumer_num_ack_pending{k8s_cluster_name="b",job="nats/nats",account="one",stream_name="orders",consumer_name="worker",pod="nats-2",is_consumer_leader="false"}'
+    values: '0x90'
+  - series: 'nats_consumer_ack_floor_consumer_seq{k8s_cluster_name="b",job="nats/nats",account="one",stream_name="orders",consumer_name="worker",pod="nats-2",is_consumer_leader="false"}'
+    values: 0+100x90
+  - series: 'nats_consumer_num_pending{k8s_cluster_name="a",job="nats/nats",account="two",stream_name="orders",consumer_name="worker",pod="nats-0",is_consumer_leader="true"}'
+    values: 10000x90
+  - series: 'nats_consumer_num_ack_pending{k8s_cluster_name="a",job="nats/nats",account="two",stream_name="orders",consumer_name="worker",pod="nats-0",is_consumer_leader="true"}'
+    values: '0x90'
+  - series: 'nats_consumer_ack_floor_consumer_seq{k8s_cluster_name="a",job="nats/nats",account="two",stream_name="orders",consumer_name="worker",pod="nats-0",is_consumer_leader="true"}'
+    values: 0+100x90
+  - series: 'nats_consumer_num_pending{k8s_cluster_name="a",job="nats/nats",account="two",stream_name="orders",consumer_name="worker",pod="nats-1",is_consumer_leader="false"}'
+    values: 10000x90
+  - series: 'nats_consumer_num_ack_pending{k8s_cluster_name="a",job="nats/nats",account="two",stream_name="orders",consumer_name="worker",pod="nats-1",is_consumer_leader="false"}'
+    values: '0x90'
+  - series: 'nats_consumer_ack_floor_consumer_seq{k8s_cluster_name="a",job="nats/nats",account="two",stream_name="orders",consumer_name="worker",pod="nats-1",is_consumer_leader="false"}'
+    values: 0+100x90
+  - series: 'nats_consumer_num_pending{k8s_cluster_name="a",job="nats/nats",account="two",stream_name="orders",consumer_name="worker",pod="nats-2",is_consumer_leader="false"}'
+    values: 10000x90
+  - series: 'nats_consumer_num_ack_pending{k8s_cluster_name="a",job="nats/nats",account="two",stream_name="orders",consumer_name="worker",pod="nats-2",is_consumer_leader="false"}'
+    values: '0x90'
+  - series: 'nats_consumer_ack_floor_consumer_seq{k8s_cluster_name="a",job="nats/nats",account="two",stream_name="orders",consumer_name="worker",pod="nats-2",is_consumer_leader="false"}'
+    values: 0+100x90
+  alert_rule_test:
+  - eval_time: 60m
+    groupname: platform-alerts.nats
+    alertname: NATSConsumerStalled
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        k8s_cluster_name: a
+        account: one
+        stream_name: orders
+        consumer_name: worker
+      exp_annotations:
+        summary: NATS consumer orders/worker has made no progress for 30m
+        description: 'Consumer worker on stream orders (account one) has had more than 100 messages pending or awaiting an ack throughout the last 30m, and its ack floor has not moved in that window: nothing was processed to completion. The consuming service is down, not subscribed, or failing every message. Check it and `nats consumer info`; a consumer paused or drained in batches on purpose belongs in `groups.nats.stalled.excludeConsumers`.'
+- name: a missing ack-floor series never reads as a stall
+  interval: 1m
+  input_series:
+  - series: 'nats_consumer_num_pending{k8s_cluster_name="a",job="nats/nats",account="example",stream_name="orders",consumer_name="old-exporter",pod="nats-0",is_consumer_leader="true"}'
+    values: 10000x90
+  - series: 'nats_consumer_num_ack_pending{k8s_cluster_name="a",job="nats/nats",account="example",stream_name="orders",consumer_name="old-exporter",pod="nats-0",is_consumer_leader="true"}'
+    values: '0x90'
+  - series: 'nats_consumer_num_pending{k8s_cluster_name="a",job="nats/nats",account="example",stream_name="orders",consumer_name="old-exporter",pod="nats-1",is_consumer_leader="false"}'
+    values: 10000x90
+  - series: 'nats_consumer_num_ack_pending{k8s_cluster_name="a",job="nats/nats",account="example",stream_name="orders",consumer_name="old-exporter",pod="nats-1",is_consumer_leader="false"}'
+    values: '0x90'
+  - series: 'nats_consumer_num_pending{k8s_cluster_name="a",job="nats/nats",account="example",stream_name="orders",consumer_name="old-exporter",pod="nats-2",is_consumer_leader="false"}'
+    values: 10000x90
+  - series: 'nats_consumer_num_ack_pending{k8s_cluster_name="a",job="nats/nats",account="example",stream_name="orders",consumer_name="old-exporter",pod="nats-2",is_consumer_leader="false"}'
+    values: '0x90'
+  alert_rule_test:
+  - eval_time: 60m
+    groupname: platform-alerts.nats
+    alertname: NATSConsumerStalled
+    exp_alerts: []
