@@ -1,32 +1,21 @@
-# groups.ack terminal errors (#516): the counter alert is an event that
-# expires with its window; the opt-in ACKResourceTerminal is the per-object
-# state from kube-state-metrics' ack_resource_condition, with its own
-# deadman for missing telemetry.
+# groups.ack terminal coverage (#516, #524): ACKResourceTerminal is the
+# per-object state from kube-state-metrics' ack_resource_condition, with its
+# own deadman for missing telemetry. The counter alert
+# ACKTerminalReconcileErrors is off by default: an ACK controller never
+# moves controller_runtime_terminal_reconcile_errors_total.
 rule_files:
 - rules.yaml
 evaluation_interval: 1m
 tests:
-- name: '#516 reproducer, corrected: the event alert expires, the object stays represented'
+- name: '#516 reproducer, corrected for #524: the object stays represented (an ACK controller never moves the terminal counter)'
   interval: 1m
   input_series:
   - series: 'controller_runtime_terminal_reconcile_errors_total{k8s_cluster_name="a",namespace="ack-example",controller="bucket"}'
-    values: 0x5 1x100
+    values: 0x105
   - series: 'ack_resource_condition{k8s_cluster_name="a",customresource_group="s3.services.k8s.aws",customresource_kind="Bucket",customresource_version="v1alpha1",namespace="app",name="b1",type="ACK.Terminal"}'
     values: 0x5 1x100
   alert_rule_test:
   - eval_time: 20m
-    groupname: platform-alerts.ack
-    alertname: ACKTerminalReconcileErrors
-    exp_alerts:
-    - exp_labels:
-        severity: warning
-        k8s_cluster_name: a
-        namespace: ack-example
-        controller: bucket
-      exp_annotations:
-        summary: ACK controller ack-example hit a new terminal error on bucket
-        description: 'The terminal-error counter of bucket in ack-example rose within the last 1h: a resource of that kind reached an error the controller will not retry. This alert resolves once no NEW terminal error has been counted for 1h, which is not evidence that the resource recovered. `kubectl get` the resources of that kind and read their `ACK.Terminal` condition; that condition, not this alert, says whether one is still broken (ACKResourceTerminal tracks it per object).'
-  - eval_time: 80m
     groupname: platform-alerts.ack
     alertname: ACKTerminalReconcileErrors
     exp_alerts: []

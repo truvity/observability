@@ -1,0 +1,161 @@
+# VolumeSmallerThanClaimed during a PVC expansion (#530). The claim's
+# request moves first and the filesystem later, so an expansion of 2x or
+# more read as "the volume is not mounted". A claim that carries a resize
+# condition (Resizing, FileSystemResizePending, ControllerResizeError,
+# NodeResizeError) is left to VolumeResizeStuck / VolumeResizeFailed.
+rule_files:
+- rules.yaml
+evaluation_interval: 1m
+tests:
+- name: '#530 reproducer: an expansion in progress is not a volume that was never mounted'
+  interval: 1m
+  input_series:
+  - series: kubelet_volume_stats_capacity_bytes{k8s_cluster_name="repro",job="kubelet",metrics_path="/metrics",node="worker-1",namespace="team-a",persistentvolumeclaim="data"}
+    values: 21474836480x60
+  - series: kube_persistentvolumeclaim_resource_requests_storage_bytes{k8s_cluster_name="repro",job="kube-state-metrics",namespace="team-a",persistentvolumeclaim="data"}
+    values: 21474836480x4 53687091200x55
+  - series: kube_persistentvolumeclaim_status_condition{k8s_cluster_name="repro",job="kube-state-metrics",namespace="team-a",persistentvolumeclaim="data",condition="Resizing",status="true"}
+    values: _x4 1x20 0x35
+  - series: kube_persistentvolumeclaim_status_condition{k8s_cluster_name="repro",job="kube-state-metrics",namespace="team-a",persistentvolumeclaim="data",condition="FileSystemResizePending",status="true"}
+    values: _x24 1x35
+  alert_rule_test:
+  - eval_time: 15m
+    groupname: platform-alerts.volumes
+    alertname: VolumeSmallerThanClaimed
+    exp_alerts: []
+  - eval_time: 40m
+    groupname: platform-alerts.volumes
+    alertname: VolumeSmallerThanClaimed
+    exp_alerts: []
+  - eval_time: 40m
+    groupname: platform-alerts.volumes
+    alertname: VolumeResizeStuck
+    exp_alerts: []
+- name: the resizer's few minutes between the patch and its Resizing condition do not page
+  interval: 1m
+  input_series:
+  - series: kubelet_volume_stats_capacity_bytes{k8s_cluster_name="a",namespace="app",persistentvolumeclaim="data",node="n1"}
+    values: 21474836480x10 53687091200x20
+  - series: kube_persistentvolumeclaim_resource_requests_storage_bytes{k8s_cluster_name="a",namespace="app",persistentvolumeclaim="data"}
+    values: 21474836480x4 53687091200x26
+  - series: kube_persistentvolumeclaim_status_condition{k8s_cluster_name="a",namespace="app",persistentvolumeclaim="data",condition="Resizing",status="true"}
+    values: _x7 1x3 _x20
+  alert_rule_test:
+  - eval_time: 6m
+    groupname: platform-alerts.volumes
+    alertname: VolumeSmallerThanClaimed
+    exp_alerts: []
+  - eval_time: 12m
+    groupname: platform-alerts.volumes
+    alertname: VolumeSmallerThanClaimed
+    exp_alerts: []
+- name: a resize that keeps waiting (Resizing for longer than resize.stuckFor) warns, with duplicate reporters
+  interval: 1m
+  input_series:
+  - series: kubelet_volume_stats_capacity_bytes{k8s_cluster_name="a",namespace="app",persistentvolumeclaim="data",node="n1"}
+    values: 21474836480x120
+  - series: kube_persistentvolumeclaim_resource_requests_storage_bytes{k8s_cluster_name="a",namespace="app",persistentvolumeclaim="data",instance="one"}
+    values: 53687091200x120
+  - series: kube_persistentvolumeclaim_resource_requests_storage_bytes{k8s_cluster_name="a",namespace="app",persistentvolumeclaim="data",instance="two"}
+    values: 53687091200x120
+  - series: kube_persistentvolumeclaim_status_condition{k8s_cluster_name="a",namespace="app",persistentvolumeclaim="data",condition="Resizing",status="true",instance="one"}
+    values: 1x120
+  - series: kube_persistentvolumeclaim_status_condition{k8s_cluster_name="a",namespace="app",persistentvolumeclaim="data",condition="Resizing",status="true",instance="two"}
+    values: 1x120
+  alert_rule_test:
+  - eval_time: 50m
+    groupname: platform-alerts.volumes
+    alertname: VolumeResizeStuck
+    exp_alerts: []
+  - eval_time: 90m
+    groupname: platform-alerts.volumes
+    alertname: VolumeSmallerThanClaimed
+    exp_alerts: []
+  - eval_time: 90m
+    groupname: platform-alerts.volumes
+    alertname: VolumeResizeStuck
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        k8s_cluster_name: a
+        namespace: app
+        persistentvolumeclaim: data
+        condition: Resizing
+      exp_annotations:
+        summary: PVC app/data has been Resizing for 1h
+        description: The claim's expansion has not completed within 1h. Resizing is the storage provider growing the volume, FileSystemResizePending the kubelet growing the filesystem of a mounted volume. Read the claim's events (`kubectl -n app describe pvc data`); a provider can refuse a second modification for hours (EBS allows one per volume in six hours).
+- name: a filesystem resize that waits for a pod to mount the volume does not warn; a mounted one does
+  interval: 1m
+  input_series:
+  - series: kube_persistentvolumeclaim_status_condition{k8s_cluster_name="a",namespace="app",persistentvolumeclaim="idle",condition="FileSystemResizePending",status="true"}
+    values: 1x120
+  - series: kube_persistentvolumeclaim_status_condition{k8s_cluster_name="a",namespace="app",persistentvolumeclaim="data",condition="FileSystemResizePending",status="true"}
+    values: 1x120
+  - series: kubelet_volume_stats_capacity_bytes{k8s_cluster_name="a",namespace="app",persistentvolumeclaim="data",node="n1"}
+    values: 21474836480x120
+  - series: kube_persistentvolumeclaim_resource_requests_storage_bytes{k8s_cluster_name="a",namespace="app",persistentvolumeclaim="data"}
+    values: 53687091200x120
+  alert_rule_test:
+  - eval_time: 90m
+    groupname: platform-alerts.volumes
+    alertname: VolumeResizeStuck
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        k8s_cluster_name: a
+        namespace: app
+        persistentvolumeclaim: data
+        condition: FileSystemResizePending
+      exp_annotations:
+        summary: PVC app/data has been FileSystemResizePending for 1h
+        description: The claim's expansion has not completed within 1h. Resizing is the storage provider growing the volume, FileSystemResizePending the kubelet growing the filesystem of a mounted volume. Read the claim's events (`kubectl -n app describe pvc data`); a provider can refuse a second modification for hours (EBS allows one per volume in six hours).
+- name: a failed resize (ControllerResizeError) is reported as a failed resize, not as an unmounted volume
+  interval: 1m
+  input_series:
+  - series: kubelet_volume_stats_capacity_bytes{k8s_cluster_name="a",namespace="app",persistentvolumeclaim="data",node="n1"}
+    values: 21474836480x60
+  - series: kube_persistentvolumeclaim_resource_requests_storage_bytes{k8s_cluster_name="a",namespace="app",persistentvolumeclaim="data"}
+    values: 53687091200x60
+  - series: kube_persistentvolumeclaim_status_condition{k8s_cluster_name="a",namespace="app",persistentvolumeclaim="data",condition="ControllerResizeError",status="true"}
+    values: 1x60
+  alert_rule_test:
+  - eval_time: 30m
+    groupname: platform-alerts.volumes
+    alertname: VolumeSmallerThanClaimed
+    exp_alerts: []
+  - eval_time: 30m
+    groupname: platform-alerts.volumes
+    alertname: VolumeResizeFailed
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        k8s_cluster_name: a
+        namespace: app
+        persistentvolumeclaim: data
+        condition: ControllerResizeError
+      exp_annotations:
+        summary: PVC app/data cannot be expanded (ControllerResizeError)
+        description: The claim carries ControllerResizeError, so its expansion failed and the volume keeps its old size. Read the condition's message and the claim's events (`kubectl -n app describe pvc data`); fix the cause, or lower the request back to a size the provider accepts.
+- name: the case the rule is for (a mount far smaller than the claim, no expansion) still pages
+  interval: 1m
+  input_series:
+  - series: kubelet_volume_stats_capacity_bytes{k8s_cluster_name="a",namespace="app",persistentvolumeclaim="data",node="n1"}
+    values: 107374182x30
+  - series: kube_persistentvolumeclaim_resource_requests_storage_bytes{k8s_cluster_name="a",namespace="app",persistentvolumeclaim="data"}
+    values: 10737418240x30
+  - series: kube_persistentvolumeclaim_status_condition{k8s_cluster_name="a",namespace="app",persistentvolumeclaim="data",condition="Resizing",status="false"}
+    values: 1x30
+  alert_rule_test:
+  - eval_time: 20m
+    groupname: platform-alerts.volumes
+    alertname: VolumeSmallerThanClaimed
+    exp_alerts:
+    - exp_labels:
+        severity: critical
+        k8s_cluster_name: a
+        namespace: app
+        persistentvolumeclaim: data
+        node: n1
+      exp_annotations:
+        description: The mounted filesystem is under 0.5 of the claim. The volume is probably not mounted at all and the pod is writing to the node's root filesystem. Data written since it started is not on the volume.
+        summary: PVC app/data is mounted on a filesystem far smaller than it claimed

@@ -449,6 +449,51 @@ below is the work, in the order it has to happen. Every entry since
 CHANGELOG.md with its opt-out; the ones that need a step beyond a bump
 are below.
 
+### `groups.ack` terminal coverage moves to the per-object condition (named, not versioned)
+
+**`platform-alerts` `groups.ack`: the terminal coverage is the per-object condition (#524).**
+
+Only where `groups.ack.enabled` is on. `groups.ack.terminalCondition.enabled`
+now defaults to `true` and `ACKTerminalReconcileErrors` is off by default (an
+ACK controller never moves the counter it read). `ACKResourceTerminal` reads
+`ack_resource_condition`, which only `observability-emitters`'
+`kubeStateMetrics.customResources.ack` produces; without it the deadman
+`ACKResourceConditionsAbsent` (warning) fires on every cluster with the group
+on.
+
+1. **Before bumping `platform-alerts`, on every cluster that runs ACK
+   controllers: turn on the producer** in `observability-emitters`:
+
+   ```yaml
+   kubeStateMetrics:
+     customResources:
+       ack:
+         enabled: true
+         groups: [s3.services.k8s.aws, iam.services.k8s.aws]   # every ACK API group you run
+   ```
+
+   **Check**: `ack_resource_condition` is in the store for each such cluster.
+2. **Bump the `platform-alerts` pin.** An estate that cannot run the producer
+   sets `groups.ack.terminalCondition.enabled: false` instead (no terminal
+   coverage, as before). A controller that does return controller-runtime
+   terminal errors keeps `ACKTerminalReconcileErrors` with
+   `groups.ack.terminalErrors.enabled: true`; a values file that set
+   `terminalErrors.window` / `.for` still renders, without the rule.
+
+**Check.** `ACKResourceConditionsAbsent` is not firing; an object in
+`ACK.Terminal` (an unknown `services.k8s.aws/adoption-policy` annotation on a
+throwaway object puts one there without an AWS call) fires
+`ACKResourceTerminal` after `terminalCondition.for`.
+
+**Look, no action.** `NATSBrokerDown` (#528), `VolumeSmallerThanClaimed` and
+the new `VolumeResizeStuck` / `VolumeResizeFailed` (#530), and the certificate
+expiry pair (#532) change their expressions; CHANGELOG.md says how. A
+silence or route on `CertificateExpiringSoon` / `CertificateExpiryCritical`
+that matched the summary text needs the new wording.
+
+**Rolling back** is the pin only; set `terminalErrors.enabled` back out of
+the values first, since the older schema refuses it.
+
 ### 0.115.0 → 0.116.0
 
 **Each write-path store names its series; the inhibit rule is same-incident

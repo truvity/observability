@@ -1,4 +1,4 @@
-# groups.ack with the opt-in per-object terminal-condition alert (#516).
+# groups.ack with its defaults, terminalCondition written out (#516, #524).
 groups:
   backups:
     enabled: false

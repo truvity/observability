@@ -1,0 +1,9 @@
+# groups.nats with its defaults (job nats/nats, brokerDownFor 5m) (#528).
+# A store is required to render.
+stores:
+  - name: metrics
+    rowsMetric: example_rows_inserted_total
+    selector: 'job="metrics"'
+groups:
+  nats:
+    enabled: true

@@ -243,7 +243,19 @@
               "maximum": 1,
               "description": "A ratio, so never above 1: a mounted filesystem is always somewhat smaller than its claim."
             },
-            "severity": { "$ref": "#/definitions/severity" }
+            "severity": { "$ref": "#/definitions/severity" },
+            "for": { "$ref": "#/definitions/duration" },
+            "resize": {
+              "type": "object",
+              "additionalProperties": false,
+              "description": "VolumeResizeStuck and VolumeResizeFailed, from kube_persistentvolumeclaim_status_condition. A claim with a resize condition is never VolumeSmallerThanClaimed.",
+              "properties": {
+                "enabled": { "type": "boolean" },
+                "stuckFor": { "$ref": "#/definitions/duration" },
+                "failedFor": { "$ref": "#/definitions/duration" },
+                "severity": { "$ref": "#/definitions/severity" }
+              }
+            }
           }
         },
         "storeLimits": {
@@ -440,6 +452,7 @@
             "severity": { "$ref": "#/definitions/severity" },
             "warningSeverity": { "$ref": "#/definitions/severity" },
             "brokerDownFor": { "$ref": "#/definitions/duration" },
+            "brokerLookback": { "$ref": "#/definitions/duration" },
             "routesFor": { "$ref": "#/definitions/duration" },
             "leaderFor": { "$ref": "#/definitions/duration" },
             "backlog": {
@@ -623,7 +636,19 @@
             "enabled": { "type": "boolean" },
             "namespaceSelector": { "type": "string" },
             "warningDays": { "type": "number", "minimum": 0 },
+            "warningRenewalRatio": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "maximum": 1,
+              "description": "A fraction of the renewal window (expiry minus renewal time); the warning threshold is the smaller of this and warningDays."
+            },
             "criticalDays": { "type": "number", "minimum": 0 },
+            "criticalRenewalRatio": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "maximum": 1,
+              "description": "A fraction of the renewal window; the critical threshold is the smaller of this and criticalDays."
+            },
             "notReadyFor": { "$ref": "#/definitions/duration" },
             "warningSeverity": { "$ref": "#/definitions/severity" },
             "criticalSeverity": { "$ref": "#/definitions/severity" },
@@ -828,11 +853,20 @@
             "downFor": { "$ref": "#/definitions/duration" },
             "absentFor": { "$ref": "#/definitions/duration" },
             "reconcileErrors": { "$ref": "#/definitions/windowedRule" },
-            "terminalErrors": { "$ref": "#/definitions/windowedRule" },
+            "terminalErrors": {
+              "type": "object",
+              "additionalProperties": false,
+              "description": "Off by default: ACK controllers never move controller-runtime's terminal-error counter (the ACK runtime returns nil for ACK.Terminal). terminalCondition is the terminal coverage.",
+              "properties": {
+                "enabled": { "type": "boolean" },
+                "window": { "$ref": "#/definitions/duration" },
+                "for": { "$ref": "#/definitions/duration" }
+              }
+            },
             "terminalCondition": {
               "type": "object",
               "additionalProperties": false,
-              "description": "Off by default. ACKResourceTerminal per object with ACK.Terminal=True, from observability-emitters' kubeStateMetrics.customResources.ack.",
+              "description": "On with the group. ACKResourceTerminal per object with ACK.Terminal=True, from observability-emitters' kubeStateMetrics.customResources.ack.",
               "properties": {
                 "enabled": { "type": "boolean" },
                 "namespace": { "type": "string" },

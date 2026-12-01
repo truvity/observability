@@ -17,11 +17,19 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
+const natsMissing = `(group by (k8s_cluster_name, pod) (max_over_time(up{job="nats/nats"}[1h]))` +
+	` unless on (k8s_cluster_name, pod) group by (k8s_cluster_name, pod) (up{job="nats/nats"}))`
+
 func TestNATSAlertsRenderTheirExpressions(t *testing.T) {
 	const c = "k8s_cluster_name"
 	want := map[string]struct{ expr, hold, severity string }{
+		// up == 0, or a broker that reported within brokerLookback and has
+		// no target now (a Pending pod has no IP, #528): gated on its pod
+		// still existing where kube-state-metrics lists the namespace.
 		"NATSBrokerDown": {
-			`max by (` + c + `, pod) (up{job="nats/nats"}) == 0`, "5m", "critical"},
+			`(max by (` + c + `, pod) (up{job="nats/nats"}) == 0) or ` +
+				`(` + natsMissing + ` and on (` + c + `, pod) group by (` + c + `, pod) (kube_pod_info{namespace="nats"})) or ` +
+				`(` + natsMissing + ` unless on (` + c + `) group by (` + c + `) (kube_pod_info{namespace="nats"}))`, "5m", "critical"},
 		"NATSClusterRoutesMissing": {
 			`max by (` + c + `, pod) (nats_varz_routes{job="nats/nats"}) < (` +
 				` max by (` + c + `, pod) (nats_varz_jetstream_meta_cluster_size{job="nats/nats"} - 1) *` +

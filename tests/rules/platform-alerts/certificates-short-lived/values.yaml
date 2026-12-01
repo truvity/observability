@@ -1,0 +1,9 @@
+# groups.certificates with its defaults (#532). A store is required to
+# render.
+stores:
+  - name: metrics
+    rowsMetric: example_rows_inserted_total
+    selector: 'job="metrics"'
+groups:
+  certificates:
+    enabled: true

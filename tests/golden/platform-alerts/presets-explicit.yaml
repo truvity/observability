@@ -223,14 +223,29 @@ spec:
         # mounts the claim (several, for a ReadWriteMany volume) is its own
         # observation of its own mount, and a wrong mount on ANY one node
         # is the failure, so every mount keeps its identity (`group_left`).
+        #
+        # Expanding a claim raises exactly the request this divides by; the
+        # resizer grows the volume and the kubelet the filesystem afterwards,
+        # minutes or (a provider that refuses a second modification) hours
+        # later. A claim carrying a resize condition is therefore skipped
+        # here (`unless`, deduplicated like the request) and reported by
+        # VolumeResizeStuck / VolumeResizeFailed below. `for` rides out the
+        # minutes before the resizer sets `Resizing`.
         - alert: VolumeSmallerThanClaimed
           expr: >-
-            kubelet_volume_stats_capacity_bytes{namespace=~".*"}
-            / on (k8s_cluster_name, namespace, persistentvolumeclaim) group_left()
-            max by (k8s_cluster_name, namespace, persistentvolumeclaim) (
-              kube_persistentvolumeclaim_resource_requests_storage_bytes{namespace=~".*"}
+            (
+              kubelet_volume_stats_capacity_bytes{namespace=~".*"}
+              / on (k8s_cluster_name, namespace, persistentvolumeclaim) group_left()
+              max by (k8s_cluster_name, namespace, persistentvolumeclaim) (
+                kube_persistentvolumeclaim_resource_requests_storage_bytes{namespace=~".*"}
+              )
+              < 0.5
             )
-            < 0.5
+            unless on (k8s_cluster_name, namespace, persistentvolumeclaim)
+            max by (k8s_cluster_name, namespace, persistentvolumeclaim) (
+              kube_persistentvolumeclaim_status_condition{namespace=~".*", condition=~"Resizing|FileSystemResizePending|ControllerResizeError|NodeResizeError", status="true"} == 1
+            )
+          for: 5m
           labels:
             severity: critical
           annotations:
@@ -240,6 +255,57 @@ spec:
               volume is probably not mounted at all and the pod is writing to the
               node's root filesystem. Data written since it started is not on the
               volume.
+        # An expansion that does not complete: the provider still growing
+        # the volume (`Resizing`), or the kubelet not growing the filesystem
+        # of a volume it mounts (`FileSystemResizePending`), for `stuckFor`.
+        # A filesystem resize waits for a pod to mount the volume, so it
+        # counts only while a kubelet reports the mount.
+        - alert: VolumeResizeStuck
+          expr: >-
+            max by (k8s_cluster_name, namespace, persistentvolumeclaim, condition) (
+              kube_persistentvolumeclaim_status_condition{namespace=~".*", condition="Resizing", status="true"} == 1
+            )
+            or
+            (
+              max by (k8s_cluster_name, namespace, persistentvolumeclaim, condition) (
+                kube_persistentvolumeclaim_status_condition{namespace=~".*", condition="FileSystemResizePending", status="true"} == 1
+              )
+              and on (k8s_cluster_name, namespace, persistentvolumeclaim)
+              kubelet_volume_stats_capacity_bytes{namespace=~".*"}
+            )
+          for: 1h
+          labels:
+            severity: warning
+          annotations:
+            summary: "PVC {{ $labels.namespace }}/{{ $labels.persistentvolumeclaim }} has been {{ $labels.condition }} for 1h"
+            description: >-
+              The claim's expansion has not completed within 1h.
+              Resizing is the storage provider growing the volume,
+              FileSystemResizePending the kubelet growing the filesystem of a
+              mounted volume. Read the claim's events (`kubectl -n
+              {{ $labels.namespace }} describe pvc {{ $labels.persistentvolumeclaim }}`);
+              a provider can refuse a second modification for hours (EBS
+              allows one per volume in six hours).
+        # An expansion that failed: the resize error conditions Kubernetes
+        # sets since 1.31 (RecoverVolumeExpansionFailure). The volume keeps
+        # its old size and works; it is not the unmounted volume
+        # VolumeSmallerThanClaimed is for.
+        - alert: VolumeResizeFailed
+          expr: >-
+            max by (k8s_cluster_name, namespace, persistentvolumeclaim, condition) (
+              kube_persistentvolumeclaim_status_condition{namespace=~".*", condition=~"ControllerResizeError|NodeResizeError", status="true"} == 1
+            )
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: "PVC {{ $labels.namespace }}/{{ $labels.persistentvolumeclaim }} cannot be expanded ({{ $labels.condition }})"
+            description: >-
+              The claim carries {{ $labels.condition }}, so its expansion
+              failed and the volume keeps its old size. Read the condition's
+              message and the claim's events (`kubectl -n {{ $labels.namespace }}
+              describe pvc {{ $labels.persistentvolumeclaim }}`); fix the
+              cause, or lower the request back to a size the provider accepts.
     - name: platform-alerts.store-limits
       interval: 1m
       rules:
@@ -655,35 +721,60 @@ spec:
               The resources are retried and may be failing on AWS permissions,
               throttling or a bad spec: the controller's log names the
               resource.
-        # Terminal reconcile errors: an EVENT, not a state.
+        # An ACK resource that carries ACK.Terminal=True: a STATE, per object,
+        # and the group's terminal coverage (on with the group): no
+        # controller metric says that an object is terminal.
         #
-        # A terminal error is one the controller will not retry (an invalid
-        # spec, a name that is taken). The counter only moves when the error
-        # is first found, so the alert lasts `window` and then resolves with
-        # the resource possibly still broken: "resolved" here means only "no
-        # new terminal error within the window". The `ACK.Terminal` condition
-        # on the object is what stays; `terminalCondition` below alerts on
-        # that, per object.
-        - alert: ACKTerminalReconcileErrors
+        # `ack_resource_condition` is kube-state-metrics' customResourceState
+        # (charts/observability-emitters
+        # `kubeStateMetrics.customResources.ack`): one series per condition
+        # currently on each object of the listed ACK API groups, 1 when the
+        # condition's status is True. `customresource_kind` comes from
+        # kube-state-metrics itself, `namespace` and `name` from the object.
+        # The alert lasts as long as the condition does, and each object is
+        # its own alert, so one recovering does not resolve another.
+        # Deleting the object removes its series and resolves its alert
+        # (nothing is left to fix); the exporter stopping is
+        # ACKResourceConditionsAbsent's, not a silent resolve of this one.
+        - alert: ACKResourceTerminal
           expr: >-
-            sum by (k8s_cluster_name, namespace, controller) (
-              increase(controller_runtime_terminal_reconcile_errors_total{namespace=~"ack-.*"}[1h])
-            ) > 0
-          for: 1m
+            max by (k8s_cluster_name, customresource_group, customresource_kind, namespace, name) (
+              ack_resource_condition{type="ACK.Terminal"}
+            ) == 1
+          for: 15m
           labels:
             severity: warning
           annotations:
-            summary: "ACK controller {{ $labels.namespace }} hit a new terminal error on {{ $labels.controller }}"
+            summary: "ACK {{ $labels.customresource_kind }} {{ $labels.namespace }}/{{ $labels.name }} is in a terminal state"
             description: >-
-              The terminal-error counter of {{ $labels.controller }} in
-              {{ $labels.namespace }} rose within the last
-              1h: a resource of that kind reached
-              an error the controller will not retry. This alert resolves
-              once no NEW terminal error has been counted for
-              1h, which is not evidence that the
-              resource recovered. `kubectl get` the resources of that kind and
-              read their `ACK.Terminal` condition; that condition, not this
-              alert, says whether one is still broken.
+              The {{ $labels.customresource_kind }} {{ $labels.name }} in
+              {{ $labels.namespace }} has carried the condition
+              ACK.Terminal=True for 15m: its controller will not
+              retry it until its spec changes. Read the condition's message
+              (`kubectl -n {{ $labels.namespace }} get
+              {{ $labels.customresource_kind }} {{ $labels.name }} -o yaml`),
+              fix the spec or the AWS side it names, or delete the object.
+              This alert resolves when the condition clears or the object is
+              deleted.
+        # The deadman for ACKResourceTerminal: kube-state-metrics no longer
+        # exports any ACK resource condition. Every ACK object carries at
+        # least ACK.ResourceSynced, so on a cluster that holds ACK objects
+        # the series is never legitimately empty; a cluster whose last ACK
+        # object was deleted fires this too, by design (silence it there).
+        - alert: ACKResourceConditionsAbsent
+          expr: >-
+            (group by (k8s_cluster_name) (max_over_time(ack_resource_condition{k8s_cluster_name!=""}[1d])) unless group by (k8s_cluster_name) (ack_resource_condition{k8s_cluster_name!=""})) or ((group by (k8s_cluster_name) (max_over_time(ack_resource_condition{k8s_cluster_name=""}[1d])) unless ignoring (k8s_cluster_name) group by (k8s_cluster_name) (max_over_time(ack_resource_condition{k8s_cluster_name!=""}[1d]))) unless ignoring (k8s_cluster_name) group by (k8s_cluster_name) (ack_resource_condition)) or (absent(ack_resource_condition) unless on() group(max_over_time(ack_resource_condition[1d])))
+          for: 30m
+          labels:
+            severity: warning
+          annotations:
+            summary: "kube-state-metrics has not exported ACK resource conditions for 30m{{ with $labels.k8s_cluster_name }} on cluster {{ . }}{{ end }}"
+            description: >-
+              ack_resource_condition has not been seen in 30m{{ with $labels.k8s_cluster_name }} on cluster {{ . }}{{ end }},
+              so ACKResourceTerminal cannot fire even if an object is stuck.
+              Check that `kubeStateMetrics.customResources.ack` is on in
+              observability-emitters with the controllers' API groups
+              listed, and that kube-state-metrics is scraped.
         # A controller that panicked in a reconcile.
         #
         # controller-runtime recovers the panic and counts it; the object is
@@ -854,34 +945,59 @@ spec:
         # cert-manager's), which the emitters keep under honor_labels: false.
         # `> 0` skips a Certificate that has not been issued yet (0 means no
         # expiry known; NotReady below covers it).
+        #
+        # The alerts are about a renewal that has not happened, so the time
+        # left is compared with the SMALLER of a fixed number of days and a
+        # fraction of the certificate's renewal window: expiry minus
+        # `certmanager_certificate_renewal_timestamp_seconds`, the time
+        # cert-manager renews it (`renewBefore`, 1/3 of `duration` by
+        # default). Until the renewal time the time left is above the whole
+        # window, so a healthy certificate of any duration never fires; a
+        # fixed 14d / 3d alone fired for the whole life of every
+        # certificate shorter than that. For a 90-day ACME certificate (a
+        # 30-day window) the fixed days are the smaller. A Certificate with
+        # no renewal series (`or` branch) keeps the fixed days.
         - alert: CertificateExpiringSoon
           expr: >-
-            max by (k8s_cluster_name, exported_namespace, name) (certmanager_certificate_expiration_timestamp_seconds{exported_namespace=~".*"} > 0)
-            - time() < 14 * 86400
+            max by (k8s_cluster_name, exported_namespace, name) (certmanager_certificate_expiration_timestamp_seconds{exported_namespace=~".*"} > 0) - time()
+            < (
+              clamp_max((max by (k8s_cluster_name, exported_namespace, name) (certmanager_certificate_expiration_timestamp_seconds{exported_namespace=~".*"} > 0) - max by (k8s_cluster_name, exported_namespace, name) (certmanager_certificate_renewal_timestamp_seconds{exported_namespace=~".*"} > 0)) * 0.5, 14 * 86400)
+              or
+              max by (k8s_cluster_name, exported_namespace, name) (certmanager_certificate_expiration_timestamp_seconds{exported_namespace=~".*"} > 0) * 0 + 14 * 86400
+            )
           labels:
             alert_family: CertificateExpiry
             alert_resource: '{{ if and $labels.exported_namespace $labels.name }}{{ $labels.exported_namespace
               }}/{{ $labels.name }}{{ end }}'
             severity: warning
           annotations:
-            summary: "Certificate {{ $labels.exported_namespace }}/{{ $labels.name }} expires in under 14 days"
+            summary: "Certificate {{ $labels.exported_namespace }}/{{ $labels.name }} is overdue for renewal and expires in {{ $value | humanizeDuration }}"
             description: >-
-              cert-manager renews well before expiry, so a certificate this close has
-              not been renewed: check the Certificate's conditions and its issuer.
+              Less than 50% of its renewal window, and less
+              than 14 days, are left before this certificate expires, so
+              cert-manager has been failing to renew it for a while: check the
+              Certificate's conditions, its latest CertificateRequest and its
+              issuer.
         - alert: CertificateExpiryCritical
           expr: >-
-            max by (k8s_cluster_name, exported_namespace, name) (certmanager_certificate_expiration_timestamp_seconds{exported_namespace=~".*"} > 0)
-            - time() < 3 * 86400
+            max by (k8s_cluster_name, exported_namespace, name) (certmanager_certificate_expiration_timestamp_seconds{exported_namespace=~".*"} > 0) - time()
+            < (
+              clamp_max((max by (k8s_cluster_name, exported_namespace, name) (certmanager_certificate_expiration_timestamp_seconds{exported_namespace=~".*"} > 0) - max by (k8s_cluster_name, exported_namespace, name) (certmanager_certificate_renewal_timestamp_seconds{exported_namespace=~".*"} > 0)) * 0.1, 3 * 86400)
+              or
+              max by (k8s_cluster_name, exported_namespace, name) (certmanager_certificate_expiration_timestamp_seconds{exported_namespace=~".*"} > 0) * 0 + 3 * 86400
+            )
           labels:
             alert_family: CertificateExpiry
             alert_resource: '{{ if and $labels.exported_namespace $labels.name }}{{ $labels.exported_namespace
               }}/{{ $labels.name }}{{ end }}'
             severity: critical
           annotations:
-            summary: "Certificate {{ $labels.exported_namespace }}/{{ $labels.name }} expires in under 3 days"
+            summary: "Certificate {{ $labels.exported_namespace }}/{{ $labels.name }} expires in {{ $value | humanizeDuration }} without having been renewed"
             description: >-
-              The certificate is about to expire (or has). Whatever serves it will
-              start failing TLS handshakes.
+              Less than 10% of its renewal window, and less
+              than 3 days, are left before this certificate expires (or it
+              has expired). Whatever serves it will start failing TLS
+              handshakes.
         - alert: CertificateNotReady
           expr: >-
             max by (k8s_cluster_name, exported_namespace, name) (certmanager_certificate_ready_status{exported_namespace=~".*", condition="True"}) == 0

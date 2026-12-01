@@ -284,35 +284,60 @@ spec:
         # cert-manager's), which the emitters keep under honor_labels: false.
         # `> 0` skips a Certificate that has not been issued yet (0 means no
         # expiry known; NotReady below covers it).
+        #
+        # The alerts are about a renewal that has not happened, so the time
+        # left is compared with the SMALLER of a fixed number of days and a
+        # fraction of the certificate's renewal window: expiry minus
+        # `certmanager_certificate_renewal_timestamp_seconds`, the time
+        # cert-manager renews it (`renewBefore`, 1/3 of `duration` by
+        # default). Until the renewal time the time left is above the whole
+        # window, so a healthy certificate of any duration never fires; a
+        # fixed 14d / 3d alone fired for the whole life of every
+        # certificate shorter than that. For a 90-day ACME certificate (a
+        # 30-day window) the fixed days are the smaller. A Certificate with
+        # no renewal series (`or` branch) keeps the fixed days.
         - alert: CertificateExpiringSoon
           expr: >-
-            max by (k8s_cluster_name, exported_namespace, name) (certmanager_certificate_expiration_timestamp_seconds{exported_namespace=~"^(platform)$"} > 0)
-            - time() < 14 * 86400
+            max by (k8s_cluster_name, exported_namespace, name) (certmanager_certificate_expiration_timestamp_seconds{exported_namespace=~"^(platform)$"} > 0) - time()
+            < (
+              clamp_max((max by (k8s_cluster_name, exported_namespace, name) (certmanager_certificate_expiration_timestamp_seconds{exported_namespace=~"^(platform)$"} > 0) - max by (k8s_cluster_name, exported_namespace, name) (certmanager_certificate_renewal_timestamp_seconds{exported_namespace=~"^(platform)$"} > 0)) * 0.5, 14 * 86400)
+              or
+              max by (k8s_cluster_name, exported_namespace, name) (certmanager_certificate_expiration_timestamp_seconds{exported_namespace=~"^(platform)$"} > 0) * 0 + 14 * 86400
+            )
           labels:
             alert_family: CertificateExpiry
             alert_resource: '{{ if and $labels.exported_namespace $labels.name }}{{ $labels.exported_namespace
               }}/{{ $labels.name }}{{ end }}'
             severity: warning
           annotations:
-            summary: "Certificate {{ $labels.exported_namespace }}/{{ $labels.name }} expires in under 14 days"
+            summary: "Certificate {{ $labels.exported_namespace }}/{{ $labels.name }} is overdue for renewal and expires in {{ $value | humanizeDuration }}"
             description: >-
-              cert-manager renews well before expiry, so a certificate this close has
-              not been renewed: check the Certificate's conditions and its issuer.
+              Less than 50% of its renewal window, and less
+              than 14 days, are left before this certificate expires, so
+              cert-manager has been failing to renew it for a while: check the
+              Certificate's conditions, its latest CertificateRequest and its
+              issuer.
             runbook_url: "https://runbooks.example.com/CertificateExpiringSoon"
         - alert: CertificateExpiryCritical
           expr: >-
-            max by (k8s_cluster_name, exported_namespace, name) (certmanager_certificate_expiration_timestamp_seconds{exported_namespace=~"^(platform)$"} > 0)
-            - time() < 3 * 86400
+            max by (k8s_cluster_name, exported_namespace, name) (certmanager_certificate_expiration_timestamp_seconds{exported_namespace=~"^(platform)$"} > 0) - time()
+            < (
+              clamp_max((max by (k8s_cluster_name, exported_namespace, name) (certmanager_certificate_expiration_timestamp_seconds{exported_namespace=~"^(platform)$"} > 0) - max by (k8s_cluster_name, exported_namespace, name) (certmanager_certificate_renewal_timestamp_seconds{exported_namespace=~"^(platform)$"} > 0)) * 0.1, 3 * 86400)
+              or
+              max by (k8s_cluster_name, exported_namespace, name) (certmanager_certificate_expiration_timestamp_seconds{exported_namespace=~"^(platform)$"} > 0) * 0 + 3 * 86400
+            )
           labels:
             alert_family: CertificateExpiry
             alert_resource: '{{ if and $labels.exported_namespace $labels.name }}{{ $labels.exported_namespace
               }}/{{ $labels.name }}{{ end }}'
             severity: critical
           annotations:
-            summary: "Certificate {{ $labels.exported_namespace }}/{{ $labels.name }} expires in under 3 days"
+            summary: "Certificate {{ $labels.exported_namespace }}/{{ $labels.name }} expires in {{ $value | humanizeDuration }} without having been renewed"
             description: >-
-              The certificate is about to expire (or has). Whatever serves it will
-              start failing TLS handshakes.
+              Less than 10% of its renewal window, and less
+              than 3 days, are left before this certificate expires (or it
+              has expired). Whatever serves it will start failing TLS
+              handshakes.
             runbook_url: "https://runbooks.example.com/CertificateExpiryCritical"
         - alert: CertificateNotReady
           expr: >-

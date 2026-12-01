@@ -1,0 +1,12 @@
+# groups.ack with its defaults (#524): no terminalCondition key set.
+groups:
+  backups:
+    enabled: false
+  writePath:
+    enabled: false
+  volumes:
+    enabled: false
+  storeLimits:
+    enabled: false
+  ack:
+    enabled: true

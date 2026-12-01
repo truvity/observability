@@ -1,0 +1,159 @@
+# NATSBrokerDown for a broker whose pod is Pending (#528). A Pending pod
+# has no IP, so service discovery makes no scrape target for it and its
+# `up` series stops instead of turning 0. A broker that reported within
+# `brokerLookback` and no longer does is down; kube-state-metrics'
+# kube_pod_info, where it reports the brokers' namespace, tells a pod that
+# still exists (Pending: down) from one removed by a scale-down (gone, no
+# alert).
+rule_files:
+- rules.yaml
+evaluation_interval: 1m
+tests:
+- name: '#528 reproducer, corrected: a broker whose replacement pod is Pending is down'
+  interval: 1m
+  input_series:
+  - series: up{k8s_cluster_name="repro",job="nats/nats",namespace="nats",pod="nats-0",container="prom-exporter",instance="10.244.1.10:7777"}
+    values: 1x40
+  - series: up{k8s_cluster_name="repro",job="nats/nats",namespace="nats",pod="nats-1",container="prom-exporter",instance="10.244.3.10:7777"}
+    values: 1x10 _x30
+  - series: up{k8s_cluster_name="repro",job="nats/nats",namespace="nats",pod="nats-2",container="prom-exporter",instance="10.244.1.9:7777"}
+    values: 1x40
+  alert_rule_test:
+  - eval_time: 25m
+    groupname: platform-alerts.nats
+    alertname: NATSBrokerDown
+    exp_alerts:
+    - exp_labels: {severity: critical, k8s_cluster_name: repro, pod: nats-1}
+      exp_annotations:
+        summary: NATS broker nats-1 has not answered its metrics scrape for 5m
+        description: The exporter of NATS broker nats-1 (job nats/nats) has been down, or has had no scrape target at all (a Pending pod has no IP), for 5m. With three brokers the cluster and JetStream keep a quorum through one loss, but not two. Check `kubectl -n <namespace> get pods` and the pod's events and logs.
+  - eval_time: 25m
+    groupname: platform-alerts.nats
+    alertname: NATSMetricsAbsent
+    exp_alerts: []
+- name: a Pending broker that kube-state-metrics still lists fires, with duplicate reporters
+  interval: 1m
+  input_series:
+  - series: up{k8s_cluster_name="repro",job="nats/nats",namespace="nats",pod="nats-0"}
+    values: 1x40
+  - series: up{k8s_cluster_name="repro",job="nats/nats",namespace="nats",pod="nats-1"}
+    values: 1x10 _x30
+  - series: kube_pod_info{k8s_cluster_name="repro",namespace="nats",pod="nats-0",created_by_kind="StatefulSet",created_by_name="nats",instance="ksm-a"}
+    values: 1x40
+  - series: kube_pod_info{k8s_cluster_name="repro",namespace="nats",pod="nats-0",created_by_kind="StatefulSet",created_by_name="nats",instance="ksm-b"}
+    values: 1x40
+  - series: kube_pod_info{k8s_cluster_name="repro",namespace="nats",pod="nats-1",created_by_kind="StatefulSet",created_by_name="nats",instance="ksm-a"}
+    values: 1x40
+  - series: kube_pod_info{k8s_cluster_name="repro",namespace="nats",pod="nats-1",created_by_kind="StatefulSet",created_by_name="nats",instance="ksm-b"}
+    values: 1x40
+  alert_rule_test:
+  - eval_time: 14m
+    groupname: platform-alerts.nats
+    alertname: NATSBrokerDown
+    exp_alerts: []
+  - eval_time: 25m
+    groupname: platform-alerts.nats
+    alertname: NATSBrokerDown
+    exp_alerts:
+    - exp_labels: {severity: critical, k8s_cluster_name: repro, pod: nats-1}
+      exp_annotations:
+        summary: NATS broker nats-1 has not answered its metrics scrape for 5m
+        description: The exporter of NATS broker nats-1 (job nats/nats) has been down, or has had no scrape target at all (a Pending pod has no IP), for 5m. With three brokers the cluster and JetStream keep a quorum through one loss, but not two. Check `kubectl -n <namespace> get pods` and the pod's events and logs.
+- name: an exporter that answers but fails (up == 0) still fires
+  interval: 1m
+  input_series:
+  - series: up{k8s_cluster_name="repro",job="nats/nats",namespace="nats",pod="nats-0"}
+    values: 1x40
+  - series: up{k8s_cluster_name="repro",job="nats/nats",namespace="nats",pod="nats-2",instance="10.0.0.1:7777"}
+    values: 1x5 0x35
+  alert_rule_test:
+  - eval_time: 20m
+    groupname: platform-alerts.nats
+    alertname: NATSBrokerDown
+    exp_alerts:
+    - exp_labels: {severity: critical, k8s_cluster_name: repro, pod: nats-2}
+      exp_annotations:
+        summary: NATS broker nats-2 has not answered its metrics scrape for 5m
+        description: The exporter of NATS broker nats-2 (job nats/nats) has been down, or has had no scrape target at all (a Pending pod has no IP), for 5m. With three brokers the cluster and JetStream keep a quorum through one loss, but not two. Check `kubectl -n <namespace> get pods` and the pod's events and logs.
+- name: a scale-down (the pod is gone from kube-state-metrics) does not fire
+  interval: 1m
+  input_series:
+  - series: up{k8s_cluster_name="repro",job="nats/nats",namespace="nats",pod="nats-0"}
+    values: 1x60
+  - series: up{k8s_cluster_name="repro",job="nats/nats",namespace="nats",pod="nats-3"}
+    values: 1x10 _x50
+  - series: kube_pod_info{k8s_cluster_name="repro",namespace="nats",pod="nats-0",created_by_kind="StatefulSet",created_by_name="nats"}
+    values: 1x60
+  - series: kube_pod_info{k8s_cluster_name="repro",namespace="nats",pod="nats-3",created_by_kind="StatefulSet",created_by_name="nats"}
+    values: 1x10 _x50
+  alert_rule_test:
+  - eval_time: 30m
+    groupname: platform-alerts.nats
+    alertname: NATSBrokerDown
+    exp_alerts: []
+- name: without kube-state-metrics a scale-down stops alerting after brokerLookback (1h)
+  interval: 1m
+  input_series:
+  - series: up{k8s_cluster_name="repro",job="nats/nats",namespace="nats",pod="nats-0"}
+    values: 1x100
+  - series: up{k8s_cluster_name="repro",job="nats/nats",namespace="nats",pod="nats-3"}
+    values: 1x10 _x90
+  alert_rule_test:
+  - eval_time: 30m
+    groupname: platform-alerts.nats
+    alertname: NATSBrokerDown
+    exp_alerts:
+    - exp_labels: {severity: critical, k8s_cluster_name: repro, pod: nats-3}
+      exp_annotations:
+        summary: NATS broker nats-3 has not answered its metrics scrape for 5m
+        description: The exporter of NATS broker nats-3 (job nats/nats) has been down, or has had no scrape target at all (a Pending pod has no IP), for 5m. With three brokers the cluster and JetStream keep a quorum through one loss, but not two. Check `kubectl -n <namespace> get pods` and the pod's events and logs.
+  - eval_time: 80m
+    groupname: platform-alerts.nats
+    alertname: NATSBrokerDown
+    exp_alerts: []
+- name: a rolling restart (each broker gone for 2m, one at a time) does not fire
+  interval: 1m
+  input_series:
+  - series: up{k8s_cluster_name="repro",job="nats/nats",namespace="nats",pod="nats-0",instance="10.0.0.1:7777"}
+    values: 1x30 _x2 1x30
+  - series: up{k8s_cluster_name="repro",job="nats/nats",namespace="nats",pod="nats-1",instance="10.0.0.2:7777"}
+    values: 1x20 _x2 1x40
+  - series: up{k8s_cluster_name="repro",job="nats/nats",namespace="nats",pod="nats-2",instance="10.0.0.3:7777"}
+    values: 1x10 _x2 1x50
+  - series: kube_pod_info{k8s_cluster_name="repro",namespace="nats",pod="nats-0"}
+    values: 1x62
+  - series: kube_pod_info{k8s_cluster_name="repro",namespace="nats",pod="nats-1"}
+    values: 1x62
+  - series: kube_pod_info{k8s_cluster_name="repro",namespace="nats",pod="nats-2"}
+    values: 1x62
+  alert_rule_test:
+  - eval_time: 14m
+    groupname: platform-alerts.nats
+    alertname: NATSBrokerDown
+    exp_alerts: []
+  - eval_time: 24m
+    groupname: platform-alerts.nats
+    alertname: NATSBrokerDown
+    exp_alerts: []
+  - eval_time: 34m
+    groupname: platform-alerts.nats
+    alertname: NATSBrokerDown
+    exp_alerts: []
+- name: the same broker name on another cluster does not hide or raise this one
+  interval: 1m
+  input_series:
+  - series: up{k8s_cluster_name="a",job="nats/nats",namespace="nats",pod="nats-1"}
+    values: 1x10 _x30
+  - series: up{k8s_cluster_name="b",job="nats/nats",namespace="nats",pod="nats-1"}
+    values: 1x40
+  - series: kube_pod_info{k8s_cluster_name="b",namespace="nats",pod="nats-1"}
+    values: 1x40
+  alert_rule_test:
+  - eval_time: 25m
+    groupname: platform-alerts.nats
+    alertname: NATSBrokerDown
+    exp_alerts:
+    - exp_labels: {severity: critical, k8s_cluster_name: a, pod: nats-1}
+      exp_annotations:
+        summary: NATS broker nats-1 has not answered its metrics scrape for 5m
+        description: The exporter of NATS broker nats-1 (job nats/nats) has been down, or has had no scrape target at all (a Pending pod has no IP), for 5m. With three brokers the cluster and JetStream keep a quorum through one loss, but not two. Check `kubectl -n <namespace> get pods` and the pod's events and logs.

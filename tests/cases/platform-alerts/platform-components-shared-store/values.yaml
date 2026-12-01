@@ -79,6 +79,7 @@ groups:
       window: 25m
       for: 20m
     terminalErrors:
+      enabled: true
       window: 2h
       for: 3m
     panics:

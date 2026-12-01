@@ -582,15 +582,19 @@ spec:
               throttling or a bad spec: the controller's log names the
               resource.
             runbook_url: "https://runbooks.example.com/ACKReconcileErrors"
-        # Terminal reconcile errors: an EVENT, not a state.
+        # Terminal reconcile errors: an EVENT, not a state. Opt-in
+        # (`terminalErrors.enabled`), because an ACK controller never moves
+        # this counter: the ACK runtime's HandleReconcileError returns nil to
+        # controller-runtime for a resource that ends in ACK.Terminal, so
+        # controller-runtime counts that reconcile as a success, and ACK's
+        # own TerminalError does not wrap controller-runtime's. Only for a
+        # controller known to return controller-runtime terminal errors.
         #
-        # A terminal error is one the controller will not retry (an invalid
-        # spec, a name that is taken). The counter only moves when the error
-        # is first found, so the alert lasts `window` and then resolves with
-        # the resource possibly still broken: "resolved" here means only "no
-        # new terminal error within the window". The `ACK.Terminal` condition
-        # on the object is what stays; `terminalCondition` below alerts on
-        # that, per object.
+        # The counter only moves when the error is first found, so the alert
+        # lasts `window` and then resolves with the resource possibly still
+        # broken: "resolved" here means only "no new terminal error within
+        # the window". The `ACK.Terminal` condition on the object is what
+        # stays; `terminalCondition` below alerts on that, per object.
         - alert: ACKTerminalReconcileErrors
           expr: >-
             sum by (k8s_cluster_name, namespace, controller) (
@@ -610,8 +614,65 @@ spec:
               2h, which is not evidence that the
               resource recovered. `kubectl get` the resources of that kind and
               read their `ACK.Terminal` condition; that condition, not this
-              alert, says whether one is still broken.
+              alert, says whether one is still broken (ACKResourceTerminal
+              tracks it per object).
             runbook_url: "https://runbooks.example.com/ACKTerminalReconcileErrors"
+        # An ACK resource that carries ACK.Terminal=True: a STATE, per object,
+        # and the group's terminal coverage (on with the group): no
+        # controller metric says that an object is terminal.
+        #
+        # `ack_resource_condition` is kube-state-metrics' customResourceState
+        # (charts/observability-emitters
+        # `kubeStateMetrics.customResources.ack`): one series per condition
+        # currently on each object of the listed ACK API groups, 1 when the
+        # condition's status is True. `customresource_kind` comes from
+        # kube-state-metrics itself, `namespace` and `name` from the object.
+        # The alert lasts as long as the condition does, and each object is
+        # its own alert, so one recovering does not resolve another.
+        # Deleting the object removes its series and resolves its alert
+        # (nothing is left to fix); the exporter stopping is
+        # ACKResourceConditionsAbsent's, not a silent resolve of this one.
+        - alert: ACKResourceTerminal
+          expr: >-
+            max by (k8s_cluster_name, customresource_group, customresource_kind, namespace, name) (
+              ack_resource_condition{type="ACK.Terminal"}
+            ) == 1
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: "ACK {{ $labels.customresource_kind }} {{ $labels.namespace }}/{{ $labels.name }} is in a terminal state"
+            description: >-
+              The {{ $labels.customresource_kind }} {{ $labels.name }} in
+              {{ $labels.namespace }} has carried the condition
+              ACK.Terminal=True for 15m: its controller will not
+              retry it until its spec changes. Read the condition's message
+              (`kubectl -n {{ $labels.namespace }} get
+              {{ $labels.customresource_kind }} {{ $labels.name }} -o yaml`),
+              fix the spec or the AWS side it names, or delete the object.
+              This alert resolves when the condition clears or the object is
+              deleted.
+            runbook_url: "https://runbooks.example.com/ACKResourceTerminal"
+        # The deadman for ACKResourceTerminal: kube-state-metrics no longer
+        # exports any ACK resource condition. Every ACK object carries at
+        # least ACK.ResourceSynced, so on a cluster that holds ACK objects
+        # the series is never legitimately empty; a cluster whose last ACK
+        # object was deleted fires this too, by design (silence it there).
+        - alert: ACKResourceConditionsAbsent
+          expr: >-
+            (group by (k8s_cluster_name) (max_over_time(ack_resource_condition{k8s_cluster_name!=""}[1d])) unless group by (k8s_cluster_name) (ack_resource_condition{k8s_cluster_name!=""})) or ((group by (k8s_cluster_name) (max_over_time(ack_resource_condition{k8s_cluster_name=""}[1d])) unless ignoring (k8s_cluster_name) group by (k8s_cluster_name) (max_over_time(ack_resource_condition{k8s_cluster_name!=""}[1d]))) unless ignoring (k8s_cluster_name) group by (k8s_cluster_name) (ack_resource_condition)) or (absent(ack_resource_condition) unless on() group(max_over_time(ack_resource_condition[1d])))
+          for: 30m
+          labels:
+            severity: info
+          annotations:
+            summary: "kube-state-metrics has not exported ACK resource conditions for 30m{{ with $labels.k8s_cluster_name }} on cluster {{ . }}{{ end }}"
+            description: >-
+              ack_resource_condition has not been seen in 30m{{ with $labels.k8s_cluster_name }} on cluster {{ . }}{{ end }},
+              so ACKResourceTerminal cannot fire even if an object is stuck.
+              Check that `kubeStateMetrics.customResources.ack` is on in
+              observability-emitters with the controllers' API groups
+              listed, and that kube-state-metrics is scraped.
+            runbook_url: "https://runbooks.example.com/ACKResourceConditionsAbsent"
         # A controller that panicked in a reconcile.
         #
         # controller-runtime recovers the panic and counts it; the object is

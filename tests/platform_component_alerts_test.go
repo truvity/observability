@@ -146,8 +146,11 @@ func TestACKAlertsRenderTheirExpressions(t *testing.T) {
 		"ACKControllerAbsent": {absentGuard(`up{namespace=~"ack-.*"}`, "", "namespace"), "10m", "critical"},
 		"ACKReconcileErrors": {`sum by (` + c + `, namespace, controller) (` +
 			` increase(controller_runtime_reconcile_errors_total{namespace=~"ack-.*"}[15m]) ) > 0`, "15m", "warning"},
-		"ACKTerminalReconcileErrors": {`sum by (` + c + `, namespace, controller) (` +
-			` increase(controller_runtime_terminal_reconcile_errors_total{namespace=~"ack-.*"}[1h]) ) > 0`, "1m", "warning"},
+		// The group's terminal coverage, on by default (#524): no ACK
+		// controller metric says an object is terminal.
+		"ACKResourceTerminal": {`max by (` + c + `, customresource_group, customresource_kind, namespace, name) (` +
+			` ack_resource_condition{type="ACK.Terminal"} ) == 1`, "15m", "warning"},
+		"ACKResourceConditionsAbsent": {absentGuard(`ack_resource_condition`, ""), "30m", "warning"},
 		"ACKReconcilePanics": {`sum by (` + c + `, namespace, controller) (` +
 			` increase(controller_runtime_reconcile_panics_total{namespace=~"ack-.*"}[15m]) ) > 0`, "1m", "warning"},
 	}
@@ -173,21 +176,27 @@ func TestACKAlertsRenderTheirExpressions(t *testing.T) {
 	assert.Contains(t, named["ACKControllerDown"].expr, `namespace=~"example-ack-.*"`)
 }
 
-// The per-object terminal-condition alert and its deadman are opt-in: the
-// group at its defaults renders neither, and with `terminalCondition` on they
-// read kube-state-metrics' `ack_resource_condition` per kind, namespace and
-// name (observability-emitters `kubeStateMetrics.customResources.ack`).
-func TestACKTerminalConditionIsOptIn(t *testing.T) {
+// The per-object terminal-condition alert and its deadman are the group's
+// terminal coverage and on with it (#524); every key of `terminalCondition`
+// reaches the rules, and `enabled: false` drops both. The counter alert
+// ACKTerminalReconcileErrors is opt-in: an ACK controller never moves
+// controller-runtime's terminal-error counter.
+func TestACKTerminalConditionIsOnByDefault(t *testing.T) {
 	const c = "k8s_cluster_name"
 	def := groupAlerts(t, "golden/platform-alerts/ack.yaml", "platform-alerts.ack")
-	assert.NotContains(t, def, "ACKResourceTerminal")
-	assert.NotContains(t, def, "ACKResourceConditionsAbsent")
+	assert.Contains(t, def, "ACKResourceTerminal")
+	assert.Contains(t, def, "ACKResourceConditionsAbsent")
+	assert.NotContains(t, def, "ACKTerminalReconcileErrors")
 
 	got := groupAlerts(t, "golden/platform-alerts/ack-terminal-condition.yaml", "platform-alerts.ack")
 	assert.Equal(t, alertRow{`max by (` + c + `, customresource_group, customresource_kind, namespace, name) (` +
-		` ack_resource_condition{type="ACK.Terminal"} ) == 1`, "15m", "warning"}, got["ACKResourceTerminal"])
-	assert.Equal(t, alertRow{absentGuard(`ack_resource_condition`, ""), "30m", "warning"}, got["ACKResourceConditionsAbsent"])
-	assert.Equal(t, def["ACKTerminalReconcileErrors"].expr, got["ACKTerminalReconcileErrors"].expr)
+		` ack_resource_condition{type="ACK.Terminal", namespace=~"team-.*"} ) == 1`, "30m", "critical"}, got["ACKResourceTerminal"])
+	assert.Equal(t, alertRow{absentGuard(`ack_resource_condition`, ""), "1h", "warning"}, got["ACKResourceConditionsAbsent"])
+
+	off := groupAlerts(t, "golden/platform-alerts/ack-terminal-condition-off.yaml", "platform-alerts.ack")
+	assert.NotContains(t, off, "ACKResourceTerminal")
+	assert.NotContains(t, off, "ACKResourceConditionsAbsent")
+	assert.NotContains(t, off, "ACKTerminalReconcileErrors")
 }
 
 func TestKargoControllerRulesAreOffUntilSwitchedOn(t *testing.T) {

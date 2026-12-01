@@ -121,8 +121,11 @@ Alerts: `WritePathDead`, one per store, labelled `store`. With a `clusterLabel` 
 | `enabled` | bool | `true` | Renders the group. |
 | `minCapacityRatio` | number, 0 < x ≤ 1 | `0.5` | Fires when the mounted filesystem is smaller than this fraction of the claim. |
 | `severity` | enum | `critical` | Severity of `VolumeSmallerThanClaimed`. |
+| `for` | duration | `5m` | How long the mount must stay that small: the minutes between raising a claim's request and the resizer setting `Resizing`. |
+| `resize.enabled` | bool | `true` | Renders `VolumeResizeStuck` and `VolumeResizeFailed`, from kube-state-metrics' `kube_persistentvolumeclaim_status_condition`. A claim carrying `Resizing`, `FileSystemResizePending`, `ControllerResizeError` or `NodeResizeError` is never `VolumeSmallerThanClaimed` (an expansion raises the request before the volume and the filesystem grow), whether or not this is on. |
+| `resize.stuckFor` / `.failedFor` / `.severity` | duration / duration / enum | `1h` / `15m` / `warning` | `VolumeResizeStuck`: `Resizing`, or `FileSystemResizePending` on a claim a kubelet mounts, for `stuckFor`. `VolumeResizeFailed`: `ControllerResizeError` / `NodeResizeError` (Kubernetes 1.31+) for `failedFor`. |
 
-Alerts: `VolumeSmallerThanClaimed`.
+Alerts: `VolumeSmallerThanClaimed`, `VolumeResizeStuck`, `VolumeResizeFailed`.
 
 ### `groups.storeLimits`
 
@@ -591,13 +594,14 @@ not guessed; the values.yaml comment lists each.
 | `severity` | enum | `critical` | Broker down, no meta leader, stream with no leader. |
 | `warningSeverity` | enum | `warning` | Every other alert in the group. |
 | `brokerDownFor` / `routesFor` / `leaderFor` | duration | `5m` / `10m` / `5m` | Hold times of the matching alerts. |
+| `brokerLookback` | duration | `1h` | `NATSBrokerDown` also fires for a broker that reported within this lookback and has no `up` now: a Pending pod has no IP and so no scrape target, and its `up` stops instead of turning 0. Where kube-state-metrics lists pods in `memory.namespace` on that cluster, the pod must still exist (`kube_pod_info`), so a scale-down resolves at once; without it, after the lookback. |
 | `backlog.window` / `.minPending` / `.for` | duration / int / duration | `15m` / `100` / `5m` | The backlog must stay above `minPending` for the whole window and grow over it. |
 | `stalled.enabled` | bool | `false` | Renders `NATSConsumerStalled`: outstanding work (`nats_consumer_num_pending` + `nats_consumer_num_ack_pending`) above `stalled.minPending` for the whole `stalled.window` while the ack floor (`nats_consumer_ack_floor_consumer_seq`) did not move, whether or not the backlog grows. One alert per cluster, account, stream and consumer, however many brokers report it. Resolves only when the ack floor moves or the work drops below `minPending`, never because producers went quiet. |
 | `stalled.window` / `.minPending` / `.for` / `.severity` | duration / int / duration / enum | `30m` / `100` / `15m` / `warning` | |
 | `stalled.excludeConsumers` / `.excludeStreams` | string (regex) | `""` | Consumers (over `consumer_name`) and streams (over `stream_name`) paused or drained in batches on purpose, left out of the rule. Empty excludes none. |
 | `slowConsumers.window` / `.for` | duration | `10m` / `5m` | Window of the `increase`, and the hold. |
 | `storage.ratio` / `.for` | number / duration | `0.8` / `15m` | Fraction of the configured JetStream store. |
-| `memory.namespace` / `.container` / `.ratio` / `.for` | string / string / number / duration | `nats` / `nats` / `0.9` / `10m` | Working set over the container's memory limit. |
+| `memory.namespace` / `.container` / `.ratio` / `.for` | string / string / number / duration | `nats` / `nats` / `0.9` / `10m` | Working set over the container's memory limit. `namespace` also selects the brokers' `kube_pod_info` for `NATSBrokerDown`. |
 | `absentFor` | duration | `30m` | Deadman for the whole group. |
 | `keepClusterLabel` | bool | `false` | As `groups.pendingPods.keepClusterLabel`: keep the series' own cluster label rather than `commonLabels`'. |
 
@@ -682,16 +686,17 @@ has no result label, so AWS throttling cannot be alerted on.
 | `warningSeverity` | enum | `warning` | One replica that does not answer while another one of the same controller does (`ACKControllerReplicaDown`, per pod: with leader election the other replica holds the lease and reconciles, but there is no spare), and the error and panic alerts. |
 | `downFor` / `absentFor` | duration | `5m` / `10m` | `downFor` holds both the controller and the replica rule. |
 | `reconcileErrors.window` / `.for` | duration | `15m` / `15m` | `for` equal to `window`: errors must keep arriving. |
-| `terminalErrors.window` / `.for` | duration | `1h` / `1m` | `ACKTerminalReconcileErrors` is an event: a terminal error is counted once, when found, so the alert lasts `window` after it and then resolves, meaning "no new terminal error within the window", not that the resource recovered. The `ACK.Terminal` condition on the object is what stays; `terminalCondition` alerts on it. |
-| `terminalCondition.enabled` | bool | `false` | Renders `ACKResourceTerminal`, one alert per object (cluster, `customresource_group`, `customresource_kind`, `namespace`, `name`) carrying `ACK.Terminal=True`, for as long as it does, and its deadman `ACKResourceConditionsAbsent`. Reads `ack_resource_condition` from `observability-emitters`' `kubeStateMetrics.customResources.ack` (turn both on). Clearing the condition or deleting the object resolves that object's alert only; the exporter going silent is the deadman, not a resolve. |
+| `terminalErrors.enabled` | bool | `false` | Renders `ACKTerminalReconcileErrors` over `controller_runtime_terminal_reconcile_errors_total`. Off because an ACK controller never moves that counter: the ACK runtime returns nil to controller-runtime for a resource that ends in `ACK.Terminal`, so the reconcile is counted as a success. Only for a controller known to return controller-runtime terminal errors. |
+| `terminalErrors.window` / `.for` | duration | `1h` / `1m` | `ACKTerminalReconcileErrors` is an event: a terminal error is counted once, when found, so the alert lasts `window` after it and then resolves, meaning "no new terminal error within the window", not that the resource recovered. |
+| `terminalCondition.enabled` | bool | `true` | The group's terminal coverage. Renders `ACKResourceTerminal`, one alert per object (cluster, `customresource_group`, `customresource_kind`, `namespace`, `name`) carrying `ACK.Terminal=True`, for as long as it does, and its deadman `ACKResourceConditionsAbsent`. Reads `ack_resource_condition` from `observability-emitters`' `kubeStateMetrics.customResources.ack` (turn it on with the controllers' API groups; without it only the deadman fires). Clearing the condition or deleting the object resolves that object's alert only; the exporter going silent is the deadman, not a resolve. `false` leaves a terminal object unalerted. |
 | `terminalCondition.namespace` / `.for` / `.severity` / `.absentFor` | regex / duration / enum / duration | `""` / `15m` / `warning` / `30m` | `namespace` narrows the OBJECTS' namespaces (empty: all). The deadman also fires on a cluster whose last ACK object was deleted. |
 | `panics.window` / `.for` | duration | `15m` / `1m` | |
 | `keepClusterLabel` | bool | `false` | As `groups.pendingPods.keepClusterLabel`; not applied to the `absent` alert, which always keeps its own cluster label (see `absentLookback`). |
 
 Alerts: `ACKControllerDown`, `ACKControllerReplicaDown`,
-`ACKControllerAbsent`, `ACKReconcileErrors`, `ACKTerminalReconcileErrors`,
-`ACKResourceTerminal` and `ACKResourceConditionsAbsent` (opt-in),
-`ACKReconcilePanics`.
+`ACKControllerAbsent`, `ACKReconcileErrors`, `ACKResourceTerminal` and
+`ACKResourceConditionsAbsent` (on with `terminalCondition`),
+`ACKTerminalReconcileErrors` (opt-in), `ACKReconcilePanics`.
 
 ### `groups.upstream` — the vendored upstream rule pack (0.70.0)
 

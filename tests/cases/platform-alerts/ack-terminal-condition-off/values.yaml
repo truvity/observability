@@ -1,0 +1,17 @@
+# The ack group with its terminal coverage switched off (an estate that does
+# not run observability-emitters' kubeStateMetrics.customResources.ack):
+# neither ACKResourceTerminal nor its deadman renders.
+groups:
+  backups:
+    enabled: false
+  writePath:
+    enabled: false
+  volumes:
+    enabled: false
+  storeLimits:
+    enabled: false
+  ack:
+    enabled: true
+    terminalCondition:
+      enabled: false
+runbookBaseUrl: https://runbooks.example.com/

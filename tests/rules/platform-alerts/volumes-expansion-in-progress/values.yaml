@@ -1,0 +1,6 @@
+# Chart defaults: groups.volumes with minCapacityRatio 0.5 (#530).
+# A store is required to render.
+stores:
+  - name: metrics
+    rowsMetric: example_rows_inserted_total
+    selector: 'job="metrics"'
