@@ -4,7 +4,7 @@ Prose bullets, written for the consumer: what changes in the render, what
 must be done first, and whether a default moved. Newest first, one
 `## vX.Y.Z` heading per tag.
 
-## Unreleased
+## v0.118.0
 
 - `pkg/statusbox/ec2` `Args.ImageID` and `deploy/pulumi/status` `EC2Inputs.ImageID` (new, optional) pin the box's image to an `ami-...` ID. Unset, nothing changes: the launch template still takes the newest Amazon Linux 2023 image of the architecture from the public SSM parameter on every run, so any run after Amazon publishes one shows a launch-template diff and an instance refresh. Set, the launch template runs exactly that image and moves only when the caller changes the ID. The ID is held to the EC2 image-ID shape at validation; the module does not check the family or the architecture (AWS refuses a launch whose image does not fit the instance type). A caller that pins the image the lookup returns today sees no diff on its first run with the pin.
 
