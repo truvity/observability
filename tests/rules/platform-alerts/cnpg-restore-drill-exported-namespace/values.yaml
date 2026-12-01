@@ -1,0 +1,14 @@
+# groups.cnpg with its defaults (restoreDrillNeverRunSeconds and
+# restoreDrillOverdueSeconds 35 days). No store: the other default groups
+# that need one are off.
+groups:
+  backups:
+    enabled: false
+  writePath:
+    enabled: false
+  volumes:
+    enabled: false
+  storeLimits:
+    enabled: false
+  cnpg:
+    enabled: true

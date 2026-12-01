@@ -590,8 +590,14 @@ groups:
     disruptedNodeSeverity: warning
     # -- The restore-drill rules read the exporter of truvity/cnpg's
     # `cnpg-restore-drill` chart (`cnpg_restore_drill_*`, labelled with the
-    # source Cluster's `namespace` and `cluster`). A cluster without a drill
-    # has no series and fires nothing.
+    # source Cluster's `namespace` and `cluster`). Scraped with honor_labels
+    # false (observability-emitters forces it), the source namespace arrives
+    # as `exported_namespace`; the rules read it from there when present, so
+    # the alert's `namespace` is the SOURCE Cluster's in both scrape modes.
+    # Each alert is one per (cluster label, source namespace, Cluster) and
+    # keeps `k8s_namespace_name`, the exporter's (the drill chart's)
+    # namespace, which is what it routes on. A cluster without a drill has
+    # no series and fires nothing.
     # `CNPGRestoreDrillFailed`: the last drill failed
     # (`cnpg_restore_drill_last_result == 0`). Warning, not critical: the
     # running database is fine; what is lost is the proof that its archive
@@ -605,11 +611,13 @@ groups:
     restoreDrillOverdueSeconds: 3024000
     restoreDrillOverdueFor: 1h
     restoreDrillOverdueSeverity: warning
-    # -- `CNPGRestoreDrillNeverRun`: the exporter lists the cluster
-    # (`cnpg_restore_drill_configured`) for this many seconds (35 days; a
-    # whole number of days) and no drill has ever recorded a result. The
-    # window `lifetime()` looks over is this plus one day and must fit the
-    # store's retention. Run the first drill by hand right after install.
+    # -- `CNPGRestoreDrillNeverRun`: the exporter has listed the source
+    # Cluster (`cnpg_restore_drill_configured`) for this many seconds (35
+    # days; a whole number of days) and no drill has ever recorded a result.
+    # The age is the source's earliest sample over every exporter pod's
+    # series (`tfirst_over_time`), so replacing the exporter pod does not
+    # reset it. The window looked over is this plus one day and must fit
+    # the store's retention. Run the first drill by hand right after install.
     restoreDrillNeverRunSeconds: 3024000
     restoreDrillNeverRunFor: 1h
     restoreDrillNeverRunSeverity: warning
@@ -1165,16 +1173,32 @@ groups:
     # window.
     window: 15m
     oomSeverity: warning
+    # -- `ContainerProcessOOMKilled`: a process in a container was OOM-killed
+    # (cAdvisor's `container_oom_events_total` rose within `window`) and the
+    # container did NOT restart. `ContainerOOMKilled` reads the restart and
+    # the last termination reason, which only a whole-container kill
+    # produces; with the kubelet's `singleProcessOOMKill: true`, or on
+    # cgroup v1 nodes, the kernel kills one process (usually a child) and
+    # the container keeps running, so only this rule sees it. Severity is
+    # `oomSeverity`. This hold rides out the skew between the cAdvisor and
+    # kube-state-metrics scrapes, so a whole-container kill is one alert
+    # (`ContainerOOMKilled`'s), not two.
+    processOomFor: 2m
     restartWindow: 1h
     # -- Restarts within `restartWindow` above which the second alert fires.
     maxRestarts: 5
     restartSeverity: warning
-    # -- The slow crash loop alert (`ContainerRestartingSlowly`): more than
-    # `slowMaxRestarts` restarts within `slowRestartWindow`, for
-    # `slowRestartFor`. Catches a container that dies every hour or two,
-    # which resets the back-off each time and so never trips a crash-loop
-    # alert.
+    # -- The slow crash loop alert (`ContainerRestartingSlowly`): restarts in
+    # more than `slowMaxRestarts` separate `slowRestartBucket` sub-windows of
+    # `slowRestartWindow`, for `slowRestartFor`. Catches a container that
+    # dies every hour or two, which resets the back-off each time and so
+    # never trips a crash-loop alert. Restarts are counted at most once per
+    # sub-window, so a short burst (several restarts within minutes, then
+    # stable) is not a slow loop. `slowRestartWindow` divided by
+    # `slowRestartBucket` must exceed `slowMaxRestarts`, or the rule can
+    # never fire.
     slowRestartWindow: 6h
+    slowRestartBucket: 30m
     slowMaxRestarts: 3
     slowRestartFor: 15m
     slowRestartSeverity: warning

@@ -1,0 +1,100 @@
+# OOM kills against kube-state-metrics' restart/termination series and
+# cAdvisor's container_oom_events_total (kept by observability-emitters'
+# cadvisor keep list). Issue #533: ContainerOOMKilled needs a restart and a
+# last termination reason of OOMKilled, which only a whole-container kill
+# produces. With the kubelet's singleProcessOOMKill true (or cgroup v1) the
+# kernel kills one process, the container keeps running, and nothing
+# alerted. ContainerProcessOOMKilled now reads the cAdvisor counter and
+# stands aside when ContainerOOMKilled has the kill, so one kill is one
+# alert.
+rule_files:
+- rules.yaml
+evaluation_interval: 1m
+tests:
+- name: '#533: a child process OOM-killed inside a running container is reported'
+  interval: 1m
+  input_series:
+  - series: kube_pod_container_status_restarts_total{k8s_cluster_name="repro",k8s_namespace_name="team-a",job="kube-state-metrics",namespace="team-a",pod="worker-pool",container="worker-pool",uid="u1"}
+    values: 0x45
+  - series: container_oom_events_total{k8s_cluster_name="repro",k8s_namespace_name="team-a",job="kubelet",metrics_path="/metrics/cadvisor",node="worker-1",namespace="team-a",pod="worker-pool",container="worker-pool",image="docker.io/library/busybox:1.37"}
+    values: 0x5 1x5 2x5 3x27
+  alert_rule_test:
+  - eval_time: 16m
+    groupname: platform-alerts.restarts
+    alertname: ContainerProcessOOMKilled
+    exp_alerts:
+    - exp_labels: {severity: warning, k8s_cluster_name: repro, namespace: team-a, pod: worker-pool, container: worker-pool}
+      exp_annotations:
+        summary: A process in container team-a/worker-pool/worker-pool was OOM-killed
+        description: 'The kernel OOM-killed a process in this container within the last 15m and the container kept running (no restart): a child process, such as a worker, hit the container''s memory limit. The main process survived, so the work that process was doing is lost while the pod looks healthy. Raise the memory limit or reduce the workers'' memory; the node''s kernel log names the killed process.'
+  - eval_time: 16m
+    groupname: platform-alerts.restarts
+    alertname: ContainerOOMKilled
+    exp_alerts: []
+  # The last kill was at 18m: 15m later it is out of the window.
+  - eval_time: 35m
+    groupname: platform-alerts.restarts
+    alertname: ContainerProcessOOMKilled
+    exp_alerts: []
+- name: 'a whole-container OOM kill (restart, OOMKilled) alerts once, as ContainerOOMKilled'
+  interval: 1m
+  input_series:
+  - series: kube_pod_container_status_restarts_total{k8s_cluster_name="repro",job="kube-state-metrics",namespace="team-a",pod="api",container="api",uid="u1"}
+    values: 0x5 1x40
+  - series: kube_pod_container_status_last_terminated_reason{k8s_cluster_name="repro",job="kube-state-metrics",namespace="team-a",pod="api",container="api",uid="u1",reason="OOMKilled"}
+    values: _x5 1x40
+  # cAdvisor sees the kill one scrape before kube-state-metrics sees the
+  # restart (the skew processOomFor rides out).
+  - series: container_oom_events_total{k8s_cluster_name="repro",job="kubelet",metrics_path="/metrics/cadvisor",node="worker-1",namespace="team-a",pod="api",container="api"}
+    values: 0x4 1x41
+  alert_rule_test:
+  - eval_time: 5m
+    groupname: platform-alerts.restarts
+    alertname: ContainerProcessOOMKilled
+    exp_alerts: []
+  - eval_time: 10m
+    groupname: platform-alerts.restarts
+    alertname: ContainerProcessOOMKilled
+    exp_alerts: []
+  - eval_time: 10m
+    groupname: platform-alerts.restarts
+    alertname: ContainerOOMKilled
+    exp_alerts:
+    - exp_labels: {severity: warning, k8s_cluster_name: repro, namespace: team-a, pod: api, container: api}
+      exp_annotations:
+        summary: Container team-a/api/api was OOM-killed
+        description: 'The container restarted within the last 15m and its last termination reason is OOMKilled: its memory limit is too low or it leaks.'
+  - eval_time: 21m
+    groupname: platform-alerts.restarts
+    alertname: ContainerProcessOOMKilled
+    exp_alerts: []
+- name: 'a container OOM-killed long ago does not alert forever'
+  interval: 1m
+  input_series:
+  - series: kube_pod_container_status_restarts_total{k8s_cluster_name="repro",job="kube-state-metrics",namespace="team-a",pod="api",container="api",uid="u1"}
+    values: 0x5 1x120
+  - series: kube_pod_container_status_last_terminated_reason{k8s_cluster_name="repro",job="kube-state-metrics",namespace="team-a",pod="api",container="api",uid="u1",reason="OOMKilled"}
+    values: _x5 1x120
+  - series: container_oom_events_total{k8s_cluster_name="repro",job="kubelet",metrics_path="/metrics/cadvisor",node="worker-1",namespace="team-a",pod="api",container="api"}
+    values: 0x5 1x120
+  alert_rule_test:
+  - eval_time: 2h
+    groupname: platform-alerts.restarts
+    alertname: ContainerOOMKilled
+    exp_alerts: []
+  - eval_time: 2h
+    groupname: platform-alerts.restarts
+    alertname: ContainerProcessOOMKilled
+    exp_alerts: []
+- name: 'pod-level cgroup (container="") and pause container (POD) series alert nothing of their own'
+  interval: 1m
+  input_series:
+  - series: container_oom_events_total{k8s_cluster_name="repro",job="kubelet",metrics_path="/metrics/cadvisor",node="worker-1",namespace="team-a",pod="worker-pool"}
+    values: 0x5 1x25
+  - series: container_oom_events_total{k8s_cluster_name="repro",job="kubelet",metrics_path="/metrics/cadvisor",node="worker-1",namespace="team-a",pod="worker-pool",container="POD"}
+    values: 0x5 1x25
+  alert_rule_test:
+  - eval_time: 12m
+    groupname: platform-alerts.restarts
+    alertname: ContainerProcessOOMKilled
+    exp_alerts: []

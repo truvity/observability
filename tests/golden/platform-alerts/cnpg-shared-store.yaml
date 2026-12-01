@@ -24,19 +24,29 @@ spec:
         # The per-instance exporter (`cnpg_collector_*`) cannot see this: a
         # Cluster can sit at Ready=False in "Switchover in progress" with
         # every instance up.
+        #
+        # The hold is per Cluster, not per phase. `phase` is a label of the
+        # input, so a phase change replaces the series; with `phase` in the
+        # alert's identity every change (typically a second fault: the
+        # primary lost while a replica is already missing) dropped the
+        # pending alert and restarted `for`, or resolved a firing one. The
+        # current phase is read into the text at render time instead
+        # (platform-alerts.cnpgCurrentPhase).
         - alert: CNPGClusterNotReady
           expr: >-
-            max by (k8s_cluster_name, namespace, cluster, phase) (
+            max by (k8s_cluster_name, namespace, cluster) (
               cnpg_cluster_status_condition{type="Ready"} == 0
             )
           for: 15m
           labels:
             severity: critical
           annotations:
-            summary: "CloudNativePG Cluster {{ $labels.namespace }}/{{ $labels.cluster }} has not been Ready for 15m (phase: {{ $labels.phase }})"
+            summary: >-
+              CloudNativePG Cluster {{ $labels.namespace }}/{{ $labels.cluster }} has not been Ready for 15m (phase: {{ with query (printf "max by (phase) (cnpg_cluster_status_condition{type=\"Ready\", k8s_cluster_name=\"%s\", namespace=\"%s\", cluster=\"%s\"} == 0)" $labels.k8s_cluster_name $labels.namespace $labels.cluster) }}{{ . | first | label "phase" }}{{ else }}unknown{{ end }})
             description: >-
               The Cluster object's Ready condition has been False or Unknown
-              for 15m, in phase "{{ $labels.phase }}"{{ with $labels.k8s_cluster_name }} on cluster {{ . }}{{ end }}.
+              for 15m, through any phase changes; its current phase is
+              "{{ with query (printf "max by (phase) (cnpg_cluster_status_condition{type=\"Ready\", k8s_cluster_name=\"%s\", namespace=\"%s\", cluster=\"%s\"} == 0)" $labels.k8s_cluster_name $labels.namespace $labels.cluster) }}{{ . | first | label "phase" }}{{ else }}unknown{{ end }}"{{ with $labels.k8s_cluster_name }} on cluster {{ . }}{{ end }}.
               The instances can all be up and serving while this holds, so the
               database may look healthy. First look:
               `kubectl -n {{ $labels.namespace }} get cluster.postgresql.cnpg.io {{ $labels.cluster }} -o yaml`
@@ -223,17 +233,33 @@ spec:
               (`kubectl cnpg promote {{ $labels.cluster }} <replica> -n {{ $labels.namespace }}`).
             runbook_url: "https://github.com/truvity/cnpg/blob/master/docs/runbooks.md#cnpginstanceondisruptednode"
         # The restore drill (truvity/cnpg's `cnpg-restore-drill` chart, one
-        # monthly CronJob per source cluster) recorded a failed run. The
-        # series are the drill exporter's, labelled with the SOURCE cluster's
-        # `namespace` and `cluster`. `cnpg_restore_drill_last_result` is a
-        # persistent gauge (1 passed, 0 failed) that keeps its value until
-        # the next run, so the alert holds for a month unless a manual drill
-        # passes; `for` only rides out a scrape blip. A cluster with no
-        # drill deployed has no series, so nothing fires and nothing needs a
-        # deadman here (a broken exporter is a failed scrape, which target
-        # alerting covers).
+        # monthly CronJob per source cluster). Its exporter labels every
+        # series with the SOURCE Cluster's `namespace` and `cluster`; under
+        # honor_labels false (observability-emitters' scrape) the source
+        # namespace arrives as `exported_namespace` and `namespace` is the
+        # drill chart's own. platform-alerts.cnpgDrillSource puts the source
+        # namespace back in `namespace` in both modes, so two same-named
+        # Clusters in different namespaces are separate keys and the text
+        # names the right one. Every rule reduces to one series per
+        # (cluster label, source namespace, Cluster) and keeps
+        # `k8s_namespace_name`: the namespace of the exporter pod (the drill
+        # chart's), stamped from the scrape target, which is what the alert
+        # routes on. The scrape-target labels (`pod`, `instance`,
+        # `container`, `job`) are dropped, so an exporter rollout (two pods
+        # for a moment) is one alert.
+        #
+        # CNPGRestoreDrillFailed: the last drill failed.
+        # `cnpg_restore_drill_last_result` is a persistent gauge (1 passed, 0
+        # failed) that keeps its value until the next run, so the alert
+        # holds for a month unless a manual drill passes; `for` only rides
+        # out a scrape blip. A cluster with no drill deployed has no series,
+        # so nothing fires and nothing needs a deadman here (a broken
+        # exporter is a failed scrape, which target alerting covers).
         - alert: CNPGRestoreDrillFailed
-          expr: cnpg_restore_drill_last_result == 0
+          expr: >-
+            max by (k8s_cluster_name, k8s_namespace_name, namespace, cluster) (
+              label_replace(cnpg_restore_drill_last_result, "namespace", "$1", "exported_namespace", "(.+)")
+            ) == 0
           for: 10m
           labels:
             severity: warning
@@ -243,11 +269,11 @@ spec:
               The monthly restore drill of the Cluster{{ with $labels.k8s_cluster_name }} on cluster {{ . }}{{ end }}
               failed, so its backup archive is not proven restorable until a
               drill passes. The running database is not affected. First look
-              (in the drill's namespace, the one the cnpg-restore-drill chart
-              is installed in): `kubectl -n <drill-namespace> get configmap
-              {{ $labels.cluster }}-restore-result -o jsonpath='{.data.last_failure}'`
+              (in the drill's namespace, {{ with $labels.k8s_namespace_name }}{{ . }}{{ else }}<drill-namespace>{{ end }}; the drill is named
+              {{ $labels.cluster }}-restore unless it sets its own drillName):
+              `kubectl -n {{ with $labels.k8s_namespace_name }}{{ . }}{{ else }}<drill-namespace>{{ end }} get configmap {{ $labels.cluster }}-restore-result -o jsonpath='{.data.last_failure}'`
               names the step that failed; then the logs of the last Job
-              (`kubectl -n <drill-namespace> get cronjob,job` for
+              (`kubectl -n {{ with $labels.k8s_namespace_name }}{{ . }}{{ else }}<drill-namespace>{{ end }} get cronjob,job` for
               `{{ $labels.cluster }}-restore`, then `kubectl logs job/<job>`).
             runbook_url: "https://github.com/truvity/cnpg/blob/master/docs/runbooks.md#cnpgrestoredrillfailed"
         # No restore drill of the cluster has succeeded within
@@ -260,11 +286,13 @@ spec:
         - alert: CNPGRestoreDrillOverdue
           expr: >-
             (
-              time() - cnpg_restore_drill_last_success_timestamp_seconds
+              time() - max by (k8s_cluster_name, k8s_namespace_name, namespace, cluster) (
+                label_replace(cnpg_restore_drill_last_success_timestamp_seconds, "namespace", "$1", "exported_namespace", "(.+)")
+              )
               > 3024000
             )
             and on (k8s_cluster_name, namespace, cluster)
-            cnpg_restore_drill_last_run_timestamp_seconds
+            label_replace(cnpg_restore_drill_last_run_timestamp_seconds, "namespace", "$1", "exported_namespace", "(.+)")
           for: 1h
           labels:
             severity: warning
@@ -274,35 +302,46 @@ spec:
               The Cluster's last successful restore drill{{ with $labels.k8s_cluster_name }} on cluster {{ . }}{{ end }} is
               {{ $value | humanizeDuration }} old (a drill that never
               succeeded counts from the epoch). Either drills do not run or
-              they fail. First look (in the drill's namespace):
-              `kubectl -n <drill-namespace> get cronjob {{ $labels.cluster }}-restore`
+              they fail. First look (in the drill's namespace, {{ with $labels.k8s_namespace_name }}{{ . }}{{ else }}<drill-namespace>{{ end }};
+              the drill is named {{ $labels.cluster }}-restore unless it sets its own
+              drillName): `kubectl -n {{ with $labels.k8s_namespace_name }}{{ . }}{{ else }}<drill-namespace>{{ end }} get cronjob {{ $labels.cluster }}-restore`
               (SUSPEND? LAST SCHEDULE?), its Jobs (an image pull or
               scheduling failure leaves no result), and the
               `{{ $labels.cluster }}-restore-result` ConfigMap. If drills run and fail,
               CNPGRestoreDrillFailed is firing too; start there. Then run
               one by hand
-              (`kubectl -n <drill-namespace> create job --from=cronjob/{{ $labels.cluster }}-restore {{ $labels.cluster }}-restore-manual`).
+              (`kubectl -n {{ with $labels.k8s_namespace_name }}{{ . }}{{ else }}<drill-namespace>{{ end }} create job --from=cronjob/{{ $labels.cluster }}-restore {{ $labels.cluster }}-restore-manual`).
             runbook_url: "https://github.com/truvity/cnpg/blob/master/docs/runbooks.md#cnpgrestoredrilloverdue"
         # A source the exporter is configured with that has no drill result
         # at all after restoreDrillNeverRunSeconds. The monthly schedule runs
         # between day 1 and 28, so the first run comes within about 31 days
-        # of install; the default leaves four more. `lifetime()`
-        # (MetricsQL) is how long the `configured` series has existed in the
-        # window, so a freshly installed drill does not fire; the window must
-        # fit the store's retention. Run the first drill by hand right after
-        # install to get a result at once. The runbook is
-        # CNPGRestoreDrillOverdue's (the same first checks: is the CronJob
-        # running); truvity/cnpg has no section of its own for this rule.
+        # of install; the default leaves four more. The age is the SOURCE's,
+        # not a series': the earliest `configured` sample of that source in
+        # the window (`tfirst_over_time`, MetricsQL), over every series of
+        # it. Each exporter pod is a new series (the scrape adds `pod` and
+        # `instance`), so `lifetime()` of one series was the age of the
+        # current pod and a source whose exporter was replaced more often
+        # than the threshold (an upgrade, a drain, a spot reclaim) never
+        # fired. A source listed for less than the threshold does not fire;
+        # the window (threshold plus one day) must fit the store's retention.
+        # Run the first drill by hand right after install to get a result at
+        # once. The runbook is CNPGRestoreDrillOverdue's (the same first
+        # checks: is the CronJob running); truvity/cnpg has no section of its
+        # own for this rule.
         - alert: CNPGRestoreDrillNeverRun
           expr: >-
             (
-              cnpg_restore_drill_configured
+              max by (k8s_cluster_name, k8s_namespace_name, namespace, cluster) (
+                label_replace(cnpg_restore_drill_configured, "namespace", "$1", "exported_namespace", "(.+)")
+              )
               unless on (k8s_cluster_name, namespace, cluster)
-              cnpg_restore_drill_last_run_timestamp_seconds
+              label_replace(cnpg_restore_drill_last_run_timestamp_seconds, "namespace", "$1", "exported_namespace", "(.+)")
             )
             and on (k8s_cluster_name, namespace, cluster)
             (
-              lifetime(cnpg_restore_drill_configured[36d])
+              time() - min by (k8s_cluster_name, namespace, cluster) (
+                label_replace(tfirst_over_time(cnpg_restore_drill_configured[36d]), "namespace", "$1", "exported_namespace", "(.+)")
+              )
               > 3024000
             )
           for: 1h
@@ -314,8 +353,9 @@ spec:
               The restore drill exporter{{ with $labels.k8s_cluster_name }} on cluster {{ . }}{{ end }} has listed this
               Cluster for 35 days and no drill has recorded a
               result: its backups have never been proven restorable. First
-              look (in the drill's namespace):
-              `kubectl -n <drill-namespace> get cronjob {{ $labels.cluster }}-restore`
+              look (in the drill's namespace, {{ with $labels.k8s_namespace_name }}{{ . }}{{ else }}<drill-namespace>{{ end }}; the drill is
+              named {{ $labels.cluster }}-restore unless it sets its own drillName):
+              `kubectl -n {{ with $labels.k8s_namespace_name }}{{ . }}{{ else }}<drill-namespace>{{ end }} get cronjob {{ $labels.cluster }}-restore`
               (suspended? never scheduled?) and its Jobs; run one by hand
-              (`kubectl -n <drill-namespace> create job --from=cronjob/{{ $labels.cluster }}-restore {{ $labels.cluster }}-restore-manual`).
+              (`kubectl -n {{ with $labels.k8s_namespace_name }}{{ . }}{{ else }}<drill-namespace>{{ end }} create job --from=cronjob/{{ $labels.cluster }}-restore {{ $labels.cluster }}-restore-manual`).
             runbook_url: "https://github.com/truvity/cnpg/blob/master/docs/runbooks.md#cnpgrestoredrilloverdue"

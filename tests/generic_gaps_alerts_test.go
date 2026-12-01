@@ -72,8 +72,13 @@ func TestGenericGapsRenderTheirExpressions(t *testing.T) {
 				`max by (` + pod + `) (` + oom + ` == 1) and on (` + pod + `) max by (` + pod + `) (` + restarts("15m") + `) > 0`,
 				"", "warning"},
 			"ContainerRestartingOften": {`max by (` + pod + `) (` + restarts("1h") + `) > 5`, "", "warning"},
+			"ContainerProcessOOMKilled": {
+				`max by (` + pod + `) (increase(container_oom_events_total{namespace=~"^(product-a)$", container!="", container!="POD"}[15m])) > 0` +
+					` unless on (` + pod + `) ( max by (` + pod + `) (` + oom + ` == 1) and on (` + pod + `) max by (` + pod + `) (` + restarts("15m") + `) > 0 )`,
+				"2m", "warning"},
 			"ContainerRestartingSlowly": {
-				`max by (` + pod + `) (increase(kube_pod_container_status_restarts_total{namespace=~"^(product-a)$", namespace!~"arc-.*|ci-.*"}[6h])) > 3`,
+				`count_over_time((max by (` + pod + `) (increase(kube_pod_container_status_restarts_total{` +
+					`namespace=~"^(product-a)$", namespace!~"arc-.*|ci-.*"}[30m])) > 0)[6h:30m]) > 3`,
 				"15m", "warning"},
 		},
 		"platform-alerts.workload-absent": {
@@ -116,10 +121,10 @@ func TestSlowRestartsNamespaceExclusion(t *testing.T) {
 	const group = "platform-alerts.restarts"
 	def := groupAlerts(t, "golden/platform-alerts/generic-gaps.yaml", group)["ContainerRestartingSlowly"]
 	assert.Contains(t, def.expr, `namespace!~"arc-.*|ci-.*"`)
-	assert.Contains(t, def.expr, `[6h])) > 3`)
+	assert.Contains(t, def.expr, `[30m])) > 0)[6h:30m]) > 3`)
 
 	open := groupAlerts(t, "golden/platform-alerts/slow-restarts-unfiltered.yaml", group)["ContainerRestartingSlowly"]
 	assert.NotContains(t, open.expr, `namespace!~`)
-	assert.Contains(t, open.expr, `[12h])) > 5`)
+	assert.Contains(t, open.expr, `[30m])) > 0)[12h:30m]) > 5`)
 	assert.Equal(t, "15m", open.hold)
 }

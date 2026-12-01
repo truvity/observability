@@ -495,7 +495,14 @@ inhibit rule; nothing else moves unless an opt-in below is turned on:
 `*StoreSnapshotOlderThanWindow` rules in the stack and alerting charts; every
 rule that uses the absent guard, and `SelfAlertSourceAbsent`; the ESO rules
 (where `groups.eso` is on); the annotations of `ACKTerminalReconcileErrors`; and
-the `alert_family`/`alert_resource` labels on the paired `platform-alerts` rules.
+the `alert_family`/`alert_resource` labels on the paired `platform-alerts` rules;
+`WritePathDead`'s per-store `by` (the preset's `observability_replica`) and its
+per-half guard; `PublicEndpointDown`'s worst-scraper share; and the new
+`WriterQueueDroppingData` in the stack and alerting charts (where the writer
+self-alerts read the preset or set `selfAlerts.writer.queueDroppedMetric`).
+An estate whose own `stores` list has one store matched by several processes
+in one cluster (an `ha` pair) adds `by: [observability_replica]` to that entry,
+or a stopped half stays hidden behind the other; a single install needs no `by`.
 
 **Look, no action.** The backup rules read one series per object, and
 `CronJobNotSucceeding` also fires for a CronJob that has never succeeded;

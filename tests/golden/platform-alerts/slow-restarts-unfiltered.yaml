@@ -32,6 +32,42 @@ spec:
               The container restarted within the last 15m and its last
               termination reason is OOMKilled: its memory limit is too low or it leaks.
             runbook_url: "https://runbooks.example.com/ContainerOOMKilled"
+        # An OOM kill that did NOT restart the container. The rule above
+        # needs a restart: on cgroup v2 the kubelet sets memory.oom.group,
+        # so any kill takes the whole container down and restarts it. With
+        # the kubelet's `singleProcessOOMKill: true` (1.32+), or on cgroup
+        # v1, the kernel kills one process, usually a child (a worker, a
+        # backend, a build step); the main process survives, the restart
+        # count does not move and there is no last termination reason. Only
+        # cAdvisor's per-container `container_oom_events_total` (kept by
+        # observability-emitters' cadvisor keep list) sees it. A kill that
+        # restarted the container within `window` with reason OOMKilled
+        # (the rule above's exact condition) is the rule above's, so one
+        # kill is one alert; `processOomFor` rides out the skew between the
+        # cAdvisor and kube-state-metrics scrapes. Pod-level
+        # cgroups (`container=""`) and the pause container are left out.
+        - alert: ContainerProcessOOMKilled
+          expr: >-
+            max by (k8s_cluster_name, namespace, pod, container) (increase(container_oom_events_total{namespace=~"^(platform)$", container!="", container!="POD"}[15m])) > 0
+            unless on (k8s_cluster_name, namespace, pod, container)
+            (
+              max by (k8s_cluster_name, namespace, pod, container) (kube_pod_container_status_last_terminated_reason{namespace=~"^(platform)$", reason="OOMKilled"} == 1)
+              and on (k8s_cluster_name, namespace, pod, container)
+              max by (k8s_cluster_name, namespace, pod, container) (increase(kube_pod_container_status_restarts_total{namespace=~"^(platform)$"}[15m])) > 0
+            )
+          for: 2m
+          labels:
+            severity: warning
+          annotations:
+            summary: "A process in container {{ $labels.namespace }}/{{ $labels.pod }}/{{ $labels.container }} was OOM-killed"
+            description: >-
+              The kernel OOM-killed a process in this container within the last
+              15m and the container kept running (no restart): a child
+              process, such as a worker, hit the container's memory limit. The
+              main process survived, so the work that process was doing is lost
+              while the pod looks healthy. Raise the memory limit or reduce the
+              workers' memory; the node's kernel log names the killed process.
+            runbook_url: "https://runbooks.example.com/ContainerProcessOOMKilled"
         - alert: ContainerRestartingOften
           expr: >-
             max by (k8s_cluster_name, namespace, pod, container) (increase(kube_pod_container_status_restarts_total{namespace=~"^(platform)$"}[1h])) > 5
@@ -51,14 +87,23 @@ spec:
         # Only the restart counter over a long window sees it. Namespaces
         # matching `slowRestartExcludeNamespaces` (CI runners restart pods
         # by design) are left out; an empty value excludes nothing.
+        #
+        # What is counted is the `slowRestartBucket` sub-windows of
+        # `slowRestartWindow` that saw at least one restart, not the
+        # restarts: a slow loop is spread over the window, and a burst (a
+        # dependency down for a few minutes, the container restarting three
+        # or four times and then running) lands in one or two sub-windows.
+        # Counting restarts reported such a burst as a slow loop for the
+        # whole window after it. A restart counts once its sub-window closes,
+        # so the alert can come up to one sub-window later than before.
         - alert: ContainerRestartingSlowly
           expr: >-
-            max by (k8s_cluster_name, namespace, pod, container) (increase(kube_pod_container_status_restarts_total{namespace=~"^(platform)$"}[12h])) > 5
+            count_over_time((max by (k8s_cluster_name, namespace, pod, container) (increase(kube_pod_container_status_restarts_total{namespace=~"^(platform)$"}[30m])) > 0)[12h:30m]) > 5
           for: 15m
           labels:
             severity: warning
           annotations:
-            summary: "Container {{ $labels.namespace }}/{{ $labels.pod }}/{{ $labels.container }} restarted more than 5 times in 12h"
+            summary: "Container {{ $labels.namespace }}/{{ $labels.pod }}/{{ $labels.container }} restarted in more than 5 separate 30m periods within 12h"
             description: >-
               The container keeps dying and coming back, slowly enough that the
               crash-loop alerts never fire. Check `kubectl logs --previous` and

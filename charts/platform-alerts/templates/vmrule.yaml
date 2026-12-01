@@ -848,19 +848,29 @@ spec:
         # The per-instance exporter (`cnpg_collector_*`) cannot see this: a
         # Cluster can sit at Ready=False in "Switchover in progress" with
         # every instance up.
+        #
+        # The hold is per Cluster, not per phase. `phase` is a label of the
+        # input, so a phase change replaces the series; with `phase` in the
+        # alert's identity every change (typically a second fault: the
+        # primary lost while a replica is already missing) dropped the
+        # pending alert and restarted `for`, or resolved a firing one. The
+        # current phase is read into the text at render time instead
+        # (platform-alerts.cnpgCurrentPhase).
         - alert: CNPGClusterNotReady
           expr: >-
-            max by ({{ $b }}namespace, cluster, phase) (
+            max by ({{ $b }}namespace, cluster) (
               cnpg_cluster_status_condition{type="Ready"} == 0
             )
           for: {{ $g.for }}
           labels:
             {{- include "platform-alerts.labels" (dict "root" $ "severity" $g.severity "omit" $omit) | nindent 12 }}
           annotations:
-            summary: "CloudNativePG Cluster {{`{{ $labels.namespace }}`}}/{{`{{ $labels.cluster }}`}} has not been Ready for {{ $g.for }} (phase: {{`{{ $labels.phase }}`}})"
+            summary: >-
+              CloudNativePG Cluster {{`{{ $labels.namespace }}`}}/{{`{{ $labels.cluster }}`}} has not been Ready for {{ $g.for }} (phase: {{ include "platform-alerts.cnpgCurrentPhase" $ }})
             description: >-
               The Cluster object's Ready condition has been False or Unknown
-              for {{ $g.for }}, in phase "{{`{{ $labels.phase }}`}}"{{ include "platform-alerts.onCluster" $ }}.
+              for {{ $g.for }}, through any phase changes; its current phase is
+              "{{ include "platform-alerts.cnpgCurrentPhase" $ }}"{{ include "platform-alerts.onCluster" $ }}.
               The instances can all be up and serving while this holds, so the
               database may look healthy. First look:
               `kubectl -n {{`{{ $labels.namespace }}`}} get cluster.postgresql.cnpg.io {{`{{ $labels.cluster }}`}} -o yaml`
@@ -1051,17 +1061,35 @@ spec:
               (`kubectl cnpg promote {{`{{ $labels.cluster }}`}} <replica> -n {{`{{ $labels.namespace }}`}}`).
             {{- with (include "platform-alerts.runbookAnchor" (dict "root" $ "url" $g.runbookUrl "alert" "CNPGInstanceOnDisruptedNode")) }}{{ . | nindent 12 }}{{- end }}
         # The restore drill (truvity/cnpg's `cnpg-restore-drill` chart, one
-        # monthly CronJob per source cluster) recorded a failed run. The
-        # series are the drill exporter's, labelled with the SOURCE cluster's
-        # `namespace` and `cluster`. `cnpg_restore_drill_last_result` is a
-        # persistent gauge (1 passed, 0 failed) that keeps its value until
-        # the next run, so the alert holds for a month unless a manual drill
-        # passes; `for` only rides out a scrape blip. A cluster with no
-        # drill deployed has no series, so nothing fires and nothing needs a
-        # deadman here (a broken exporter is a failed scrape, which target
-        # alerting covers).
+        # monthly CronJob per source cluster). Its exporter labels every
+        # series with the SOURCE Cluster's `namespace` and `cluster`; under
+        # honor_labels false (observability-emitters' scrape) the source
+        # namespace arrives as `exported_namespace` and `namespace` is the
+        # drill chart's own. platform-alerts.cnpgDrillSource puts the source
+        # namespace back in `namespace` in both modes, so two same-named
+        # Clusters in different namespaces are separate keys and the text
+        # names the right one. Every rule reduces to one series per
+        # (cluster label, source namespace, Cluster) and keeps
+        # `k8s_namespace_name`: the namespace of the exporter pod (the drill
+        # chart's), stamped from the scrape target, which is what the alert
+        # routes on. The scrape-target labels (`pod`, `instance`,
+        # `container`, `job`) are dropped, so an exporter rollout (two pods
+        # for a moment) is one alert.
+        #
+        # CNPGRestoreDrillFailed: the last drill failed.
+        # `cnpg_restore_drill_last_result` is a persistent gauge (1 passed, 0
+        # failed) that keeps its value until the next run, so the alert
+        # holds for a month unless a manual drill passes; `for` only rides
+        # out a scrape blip. A cluster with no drill deployed has no series,
+        # so nothing fires and nothing needs a deadman here (a broken
+        # exporter is a failed scrape, which target alerting covers).
+        {{- $drillNs := `{{ with $labels.k8s_namespace_name }}{{ . }}{{ else }}<drill-namespace>{{ end }}` }}
+        {{- $drillName := `{{ $labels.cluster }}-restore` }}
         - alert: CNPGRestoreDrillFailed
-          expr: cnpg_restore_drill_last_result == 0
+          expr: >-
+            max by ({{ $b }}k8s_namespace_name, namespace, cluster) (
+              {{ include "platform-alerts.cnpgDrillSource" "cnpg_restore_drill_last_result" }}
+            ) == 0
           for: {{ $g.restoreDrillFailedFor }}
           labels:
             {{- include "platform-alerts.labels" (dict "root" $ "severity" $g.restoreDrillFailedSeverity "omit" $omit) | nindent 12 }}
@@ -1071,12 +1099,12 @@ spec:
               The monthly restore drill of the Cluster{{ include "platform-alerts.onCluster" $ }}
               failed, so its backup archive is not proven restorable until a
               drill passes. The running database is not affected. First look
-              (in the drill's namespace, the one the cnpg-restore-drill chart
-              is installed in): `kubectl -n <drill-namespace> get configmap
-              {{`{{ $labels.cluster }}`}}-restore-result -o jsonpath='{.data.last_failure}'`
+              (in the drill's namespace, {{ $drillNs }}; the drill is named
+              {{ $drillName }} unless it sets its own drillName):
+              `kubectl -n {{ $drillNs }} get configmap {{ $drillName }}-result -o jsonpath='{.data.last_failure}'`
               names the step that failed; then the logs of the last Job
-              (`kubectl -n <drill-namespace> get cronjob,job` for
-              `{{`{{ $labels.cluster }}`}}-restore`, then `kubectl logs job/<job>`).
+              (`kubectl -n {{ $drillNs }} get cronjob,job` for
+              `{{ $drillName }}`, then `kubectl logs job/<job>`).
             {{- with (include "platform-alerts.runbookAnchor" (dict "root" $ "url" $g.runbookUrl "alert" "CNPGRestoreDrillFailed")) }}{{ . | nindent 12 }}{{- end }}
         # No restore drill of the cluster has succeeded within
         # restoreDrillOverdueSeconds (35 days: a monthly drill plus a few days
@@ -1088,11 +1116,13 @@ spec:
         - alert: CNPGRestoreDrillOverdue
           expr: >-
             (
-              time() - cnpg_restore_drill_last_success_timestamp_seconds
+              time() - max by ({{ $b }}k8s_namespace_name, namespace, cluster) (
+                {{ include "platform-alerts.cnpgDrillSource" "cnpg_restore_drill_last_success_timestamp_seconds" }}
+              )
               > {{ int $g.restoreDrillOverdueSeconds }}
             )
             and on ({{ $c }}namespace, cluster)
-            cnpg_restore_drill_last_run_timestamp_seconds
+            {{ include "platform-alerts.cnpgDrillSource" "cnpg_restore_drill_last_run_timestamp_seconds" }}
           for: {{ $g.restoreDrillOverdueFor }}
           labels:
             {{- include "platform-alerts.labels" (dict "root" $ "severity" $g.restoreDrillOverdueSeverity "omit" $omit) | nindent 12 }}
@@ -1102,35 +1132,46 @@ spec:
               The Cluster's last successful restore drill{{ include "platform-alerts.onCluster" $ }} is
               {{`{{ $value | humanizeDuration }}`}} old (a drill that never
               succeeded counts from the epoch). Either drills do not run or
-              they fail. First look (in the drill's namespace):
-              `kubectl -n <drill-namespace> get cronjob {{`{{ $labels.cluster }}`}}-restore`
+              they fail. First look (in the drill's namespace, {{ $drillNs }};
+              the drill is named {{ $drillName }} unless it sets its own
+              drillName): `kubectl -n {{ $drillNs }} get cronjob {{ $drillName }}`
               (SUSPEND? LAST SCHEDULE?), its Jobs (an image pull or
               scheduling failure leaves no result), and the
-              `{{`{{ $labels.cluster }}`}}-restore-result` ConfigMap. If drills run and fail,
+              `{{ $drillName }}-result` ConfigMap. If drills run and fail,
               CNPGRestoreDrillFailed is firing too; start there. Then run
               one by hand
-              (`kubectl -n <drill-namespace> create job --from=cronjob/{{`{{ $labels.cluster }}`}}-restore {{`{{ $labels.cluster }}`}}-restore-manual`).
+              (`kubectl -n {{ $drillNs }} create job --from=cronjob/{{ $drillName }} {{ $drillName }}-manual`).
             {{- with (include "platform-alerts.runbookAnchor" (dict "root" $ "url" $g.runbookUrl "alert" "CNPGRestoreDrillOverdue")) }}{{ . | nindent 12 }}{{- end }}
         # A source the exporter is configured with that has no drill result
         # at all after restoreDrillNeverRunSeconds. The monthly schedule runs
         # between day 1 and 28, so the first run comes within about 31 days
-        # of install; the default leaves four more. `lifetime()`
-        # (MetricsQL) is how long the `configured` series has existed in the
-        # window, so a freshly installed drill does not fire; the window must
-        # fit the store's retention. Run the first drill by hand right after
-        # install to get a result at once. The runbook is
-        # CNPGRestoreDrillOverdue's (the same first checks: is the CronJob
-        # running); truvity/cnpg has no section of its own for this rule.
+        # of install; the default leaves four more. The age is the SOURCE's,
+        # not a series': the earliest `configured` sample of that source in
+        # the window (`tfirst_over_time`, MetricsQL), over every series of
+        # it. Each exporter pod is a new series (the scrape adds `pod` and
+        # `instance`), so `lifetime()` of one series was the age of the
+        # current pod and a source whose exporter was replaced more often
+        # than the threshold (an upgrade, a drain, a spot reclaim) never
+        # fired. A source listed for less than the threshold does not fire;
+        # the window (threshold plus one day) must fit the store's retention.
+        # Run the first drill by hand right after install to get a result at
+        # once. The runbook is CNPGRestoreDrillOverdue's (the same first
+        # checks: is the CronJob running); truvity/cnpg has no section of its
+        # own for this rule.
         - alert: CNPGRestoreDrillNeverRun
           expr: >-
             (
-              cnpg_restore_drill_configured
+              max by ({{ $b }}k8s_namespace_name, namespace, cluster) (
+                {{ include "platform-alerts.cnpgDrillSource" "cnpg_restore_drill_configured" }}
+              )
               unless on ({{ $c }}namespace, cluster)
-              cnpg_restore_drill_last_run_timestamp_seconds
+              {{ include "platform-alerts.cnpgDrillSource" "cnpg_restore_drill_last_run_timestamp_seconds" }}
             )
             and on ({{ $c }}namespace, cluster)
             (
-              lifetime(cnpg_restore_drill_configured[{{ add (div (int $g.restoreDrillNeverRunSeconds) 86400) 1 }}d])
+              time() - min by ({{ $c }}namespace, cluster) (
+                {{ include "platform-alerts.cnpgDrillSource" (printf "tfirst_over_time(cnpg_restore_drill_configured[%dd])" (add (div (int $g.restoreDrillNeverRunSeconds) 86400) 1)) }}
+              )
               > {{ int $g.restoreDrillNeverRunSeconds }}
             )
           for: {{ $g.restoreDrillNeverRunFor }}
@@ -1142,10 +1183,11 @@ spec:
               The restore drill exporter{{ include "platform-alerts.onCluster" $ }} has listed this
               Cluster for {{ div (int $g.restoreDrillNeverRunSeconds) 86400 }} days and no drill has recorded a
               result: its backups have never been proven restorable. First
-              look (in the drill's namespace):
-              `kubectl -n <drill-namespace> get cronjob {{`{{ $labels.cluster }}`}}-restore`
+              look (in the drill's namespace, {{ $drillNs }}; the drill is
+              named {{ $drillName }} unless it sets its own drillName):
+              `kubectl -n {{ $drillNs }} get cronjob {{ $drillName }}`
               (suspended? never scheduled?) and its Jobs; run one by hand
-              (`kubectl -n <drill-namespace> create job --from=cronjob/{{`{{ $labels.cluster }}`}}-restore {{`{{ $labels.cluster }}`}}-restore-manual`).
+              (`kubectl -n {{ $drillNs }} create job --from=cronjob/{{ $drillName }} {{ $drillName }}-manual`).
             {{- with (include "platform-alerts.runbookAnchor" (dict "root" $ "url" $g.runbookUrl "alert" "CNPGRestoreDrillOverdue")) }}{{ . | nindent 12 }}{{- end }}
     {{- end }}
     {{- if .Values.groups.nodeMemoryPressure.enabled }}
@@ -2359,6 +2401,42 @@ spec:
               The container restarted within the last {{ $g.window }} and its last
               termination reason is OOMKilled: its memory limit is too low or it leaks.
             {{- with (include "platform-alerts.runbook" (dict "root" $ "alert" "ContainerOOMKilled")) }}{{ . | nindent 12 }}{{- end }}
+        # An OOM kill that did NOT restart the container. The rule above
+        # needs a restart: on cgroup v2 the kubelet sets memory.oom.group,
+        # so any kill takes the whole container down and restarts it. With
+        # the kubelet's `singleProcessOOMKill: true` (1.32+), or on cgroup
+        # v1, the kernel kills one process, usually a child (a worker, a
+        # backend, a build step); the main process survives, the restart
+        # count does not move and there is no last termination reason. Only
+        # cAdvisor's per-container `container_oom_events_total` (kept by
+        # observability-emitters' cadvisor keep list) sees it. A kill that
+        # restarted the container within `window` with reason OOMKilled
+        # (the rule above's exact condition) is the rule above's, so one
+        # kill is one alert; `processOomFor` rides out the skew between the
+        # cAdvisor and kube-state-metrics scrapes. Pod-level
+        # cgroups (`container=""`) and the pause container are left out.
+        - alert: ContainerProcessOOMKilled
+          expr: >-
+            max by ({{ $b }}namespace, pod, container) (increase(container_oom_events_total{namespace=~"{{ $rns }}", container!="", container!="POD"}[{{ $g.window }}])) > 0
+            unless on ({{ $c }}namespace, pod, container)
+            (
+              max by ({{ $c }}namespace, pod, container) (kube_pod_container_status_last_terminated_reason{namespace=~"{{ $rns }}", reason="OOMKilled"} == 1)
+              and on ({{ $c }}namespace, pod, container)
+              max by ({{ $c }}namespace, pod, container) (increase(kube_pod_container_status_restarts_total{namespace=~"{{ $rns }}"}[{{ $g.window }}])) > 0
+            )
+          for: {{ $g.processOomFor }}
+          labels:
+            {{- include "platform-alerts.labels" (dict "root" $ "severity" $g.oomSeverity "omit" $omit) | nindent 12 }}
+          annotations:
+            summary: "A process in container {{`{{ $labels.namespace }}`}}/{{`{{ $labels.pod }}`}}/{{`{{ $labels.container }}`}} was OOM-killed"
+            description: >-
+              The kernel OOM-killed a process in this container within the last
+              {{ $g.window }} and the container kept running (no restart): a child
+              process, such as a worker, hit the container's memory limit. The
+              main process survived, so the work that process was doing is lost
+              while the pod looks healthy. Raise the memory limit or reduce the
+              workers' memory; the node's kernel log names the killed process.
+            {{- with (include "platform-alerts.runbook" (dict "root" $ "alert" "ContainerProcessOOMKilled")) }}{{ . | nindent 12 }}{{- end }}
         - alert: ContainerRestartingOften
           expr: >-
             max by ({{ $b }}namespace, pod, container) (increase(kube_pod_container_status_restarts_total{namespace=~"{{ $rns }}"}[{{ $g.restartWindow }}])) > {{ $g.maxRestarts }}
@@ -2378,14 +2456,23 @@ spec:
         # Only the restart counter over a long window sees it. Namespaces
         # matching `slowRestartExcludeNamespaces` (CI runners restart pods
         # by design) are left out; an empty value excludes nothing.
+        #
+        # What is counted is the `slowRestartBucket` sub-windows of
+        # `slowRestartWindow` that saw at least one restart, not the
+        # restarts: a slow loop is spread over the window, and a burst (a
+        # dependency down for a few minutes, the container restarting three
+        # or four times and then running) lands in one or two sub-windows.
+        # Counting restarts reported such a burst as a slow loop for the
+        # whole window after it. A restart counts once its sub-window closes,
+        # so the alert can come up to one sub-window later than before.
         - alert: ContainerRestartingSlowly
           expr: >-
-            max by ({{ $b }}namespace, pod, container) (increase(kube_pod_container_status_restarts_total{namespace=~"{{ $rns }}"{{ if $g.slowRestartExcludeNamespaces }}, namespace!~"{{ $g.slowRestartExcludeNamespaces }}"{{ end }}}[{{ $g.slowRestartWindow }}])) > {{ $g.slowMaxRestarts }}
+            count_over_time((max by ({{ $b }}namespace, pod, container) (increase(kube_pod_container_status_restarts_total{namespace=~"{{ $rns }}"{{ if $g.slowRestartExcludeNamespaces }}, namespace!~"{{ $g.slowRestartExcludeNamespaces }}"{{ end }}}[{{ $g.slowRestartBucket }}])) > 0)[{{ $g.slowRestartWindow }}:{{ $g.slowRestartBucket }}]) > {{ $g.slowMaxRestarts }}
           for: {{ $g.slowRestartFor }}
           labels:
             {{- include "platform-alerts.labels" (dict "root" $ "severity" $g.slowRestartSeverity "omit" $omit) | nindent 12 }}
           annotations:
-            summary: "Container {{`{{ $labels.namespace }}`}}/{{`{{ $labels.pod }}`}}/{{`{{ $labels.container }}`}} restarted more than {{ $g.slowMaxRestarts }} times in {{ $g.slowRestartWindow }}"
+            summary: "Container {{`{{ $labels.namespace }}`}}/{{`{{ $labels.pod }}`}}/{{`{{ $labels.container }}`}} restarted in more than {{ $g.slowMaxRestarts }} separate {{ $g.slowRestartBucket }} periods within {{ $g.slowRestartWindow }}"
             description: >-
               The container keeps dying and coming back, slowly enough that the
               crash-loop alerts never fire. Check `kubectl logs --previous` and

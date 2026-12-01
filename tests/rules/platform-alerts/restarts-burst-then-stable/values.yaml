@@ -1,0 +1,11 @@
+# groups.restarts with its defaults (window 15m, processOomFor 2m,
+# slowRestartWindow 6h, slowRestartBucket 30m, slowMaxRestarts 3,
+# slowRestartFor 15m, slowRestartExcludeNamespaces "arc-.*|ci-.*"). A store
+# is required to render.
+stores:
+  - name: metrics
+    rowsMetric: example_rows_inserted_total
+    selector: 'job="metrics"'
+groups:
+  restarts:
+    enabled: true

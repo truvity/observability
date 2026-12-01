@@ -418,8 +418,11 @@ while every instance is up.
 | `runbookUrl` | string | `https://github.com/truvity/cnpg/blob/master/docs/runbooks.md` | The runbook link of the backup and restore-drill rules: this URL plus `#<alert name, lower-case>`. Empty falls back to `runbookBaseUrl`. |
 | `keepClusterLabel` | bool | `false` | As `groups.pendingPods.keepClusterLabel`. |
 
-Alerts: `CNPGClusterNotReady` (one per Cluster and phase; a change of phase
-text restarts the `for` clock), `CNPGClusterPhaseStuck` (one per Cluster;
+Alerts: `CNPGClusterNotReady` (one per Cluster, held across phase changes:
+a Cluster whose `Ready` stays not-True for `for` pages however often its phase
+changes meanwhile, and a phase change while firing does not resolve it; the
+current phase is in the summary and description, read when the text is
+rendered), `CNPGClusterPhaseStuck` (one per Cluster;
 needs the emitters' `cnpg_cluster_instances` and `cnpg_cluster_ready_instances`,
 produced by the same preset), `CNPGMetricsAbsent`, and:
 
@@ -442,12 +445,22 @@ produced by the same preset), `CNPGMetricsAbsent`, and:
   that has recorded at least one run.
 - `CNPGRestoreDrillNeverRun` (one per listed Cluster): the drill exporter has
   listed the cluster for `restoreDrillNeverRunSeconds` and no drill has
-  recorded a result.
+  recorded a result. The age is the source Cluster's (its earliest
+  `cnpg_restore_drill_configured` sample over every exporter pod's series),
+  so replacing the exporter pod does not reset it.
 
 The three restore-drill rules read the exporter of truvity/cnpg's
 `cnpg-restore-drill` chart (`cnpg_restore_drill_*{namespace, cluster}`, the
 source Cluster's labels); a cluster without a drill has no series and fires
-nothing. Run the first drill by hand right after installing the chart: the
+nothing. Under observability-emitters' scrape (`honor_labels: false`) the
+source namespace arrives as `exported_namespace` and `namespace` is the drill
+chart's; the rules read the source namespace from `exported_namespace` where
+it is present, so in both scrape modes each alert is one per (cluster,
+source namespace, Cluster), its `namespace` label and text name the source
+Cluster, and two same-named Clusters in different namespaces are reported
+independently. Each alert keeps `k8s_namespace_name`, the namespace the drill
+chart is installed in (stamped from the scrape target), and routes on it; the
+scrape-target labels (`pod`, `instance`, `container`, `job`) are dropped. Run the first drill by hand right after installing the chart: the
 scheduled one can be up to a month away, and `CNPGRestoreDrillNeverRun` only
 fires after `restoreDrillNeverRunSeconds`.
 
@@ -522,7 +535,8 @@ kubectl -n <cnpg-operator-namespace> get pods -o wide
 #### Runbook: `CNPGClusterNotReady`
 
 What it means: the Cluster object's `Ready` condition has been False or
-Unknown for `for`. The `phase` label says where the operator is stuck. The
+Unknown for `for`, through any phase changes. The summary names the current
+phase, which says where the operator is stuck. The
 pods can all be Running and serving while this holds, so check the database
 too, but do not take its health for granted from the pods.
 
