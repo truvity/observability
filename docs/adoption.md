@@ -449,9 +449,12 @@ below is the work, in the order it has to happen. Every entry since
 CHANGELOG.md with its opt-out; the ones that need a step beyond a bump
 are below.
 
-### `groups.ack` terminal coverage moves to the per-object condition (named, not versioned)
+### 0.116.0 → 0.117.0
 
-**`platform-alerts` `groups.ack`: the terminal coverage is the per-object condition (#524).**
+**`platform-alerts` `groups.ack`: the terminal coverage is the per-object condition (#524, breaking where `groups.ack` is on).**
+
+CHANGELOG.md has the `**Breaking` bullet under `## v0.117.0`. Step 1 comes
+**before the bump**; the rest ask a look.
 
 Only where `groups.ack.enabled` is on. `groups.ack.terminalCondition.enabled`
 now defaults to `true` and `ACKTerminalReconcileErrors` is off by default (an
@@ -489,7 +492,15 @@ throwaway object puts one there without an AWS call) fires
 the new `VolumeResizeStuck` / `VolumeResizeFailed` (#530), and the certificate
 expiry pair (#532) change their expressions; CHANGELOG.md says how. A
 silence or route on `CertificateExpiringSoon` / `CertificateExpiryCritical`
-that matched the summary text needs the new wording.
+that matched the summary text needs the new wording. Every alert about a
+namespaced object now carries `k8s_namespace_name` (#522), and the alerts about
+one failing workload share `alert_family: WorkloadUnhealthy` and an
+`alert_resource` (#523): firing alerts resolve and fire again once, and the
+default `group_by` now groups them per namespace. `CNPGClusterNotReady` lost its
+`phase` label (#534); the restore-drill alerts' `namespace` is the source
+Cluster's (#535); `ContainerRestartingSlowly` counts restart periods (#531), and
+`ContainerProcessOOMKilled` is new (#533). A silence or route matching `phase`,
+or the drill namespace in `namespace`, needs updating.
 
 **Rolling back** is the pin only; set `terminalErrors.enabled` back out of
 the values first, since the older schema refuses it.
