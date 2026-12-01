@@ -79,6 +79,7 @@ data:
             reason: '{{ .NewStateReason }}'
             state: '{{ .NewStateValue }}'
             summary: '{{ .AlarmName }} is {{ .NewStateValue }}'
+          eventTime: '{{ .StateChangeTime }}'
           labels:
             account: '{{ .AWSAccountId }}'
             k8s_cluster_name: cloud-security
@@ -147,7 +148,7 @@ spec:
         # ConfigMap edit lands on disk and the running process keeps the
         # configuration it read at startup — a values change that
         # applied, synced, and did nothing.
-        alert-ingress/config-checksum: 31257ffadcb9e4f33c45ffb2a89b9f128dc99a020053af618137e86ecae491e3
+        alert-ingress/config-checksum: 4ca48a2794ef24b56e498e39e30fb75514ad0d1e2fd3ada70be3d4080385dde4
     spec:
       serviceAccountName: alert-ingress
       automountServiceAccountToken: false

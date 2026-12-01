@@ -278,6 +278,8 @@ mappings:
       # message is what normally ends it.
       resolveAfter: 24h
       alert:
+        # When the state changed: what orders two messages of one alarm.
+        eventTime: '{{ .StateChangeTime }}'
         alertname: '{{ .AlarmName }}'
         severity: '{{ $s := "" }}{{ with .AlarmDescription }}{{ $s = reFind "severity=(critical|warning|info)" . }}{{ end }}{{ or $s "warning" }}'
         resolved: '{{ eq .NewStateValue "OK" }}'
@@ -309,7 +311,8 @@ How each part behaves:
   the same label set as the `ALARM` one, because that is how Alertmanager
   knows which alert it clears. Never put `NewStateValue` in a label.
 - **Firing and resolved.** `alert.resolved` is a template; when it renders
-  to `true` the alert is posted already ended (`endsAt` = now), which
+  to `true` the alert is posted already ended (`endsAt` = `startsAt`, the
+  event's time), which
   clears the alert with the same labels. `ALARM` and `INSUFFICIENT_DATA`
   fire, `OK` resolves. Anything but an explicit `true` leaves the alert
   firing, so a template that stops matching its payload fails toward
@@ -319,6 +322,51 @@ How each part behaves:
   is still in `ALARM`. `mappings[].resolveAfter` overrides the global value
   for that mapping (24h above; a Go duration, no `d`). The `OK` message is
   the normal way out; the expiry only covers a lost one.
+- **Ordering.** Delivery order is not event order: a standard SQS queue may
+  deliver a message twice and out of order, and SNS retries. Without a guard
+  a late `ALARM` would reopen an alarm that has since gone `OK`, and a late
+  `OK` would clear a newer `ALARM`. A mapping that sets `alert.eventTime` or
+  `alert.resolved` is treated as a stateful source and ordered by the time
+  of the event: `eventTime` when it renders to a timestamp (above,
+  `StateChangeTime`), else the signed SNS `Timestamp`, else now; an event
+  time later than now is taken as now, so a fast source clock cannot post an
+  alert that starts in the future. Then:
+  - `startsAt` is the event time and `endsAt` is the event time +
+    `resolveAfter` (or the event time itself for a resolve), so a late
+    message no longer gets a fresh lifetime.
+  - The service keeps the newest event time it has applied per alert, where
+    an alert is the mapping and its label set (the same identity Alertmanager
+    uses, which is why the labels must not depend on the state). A message
+    strictly older than that is acknowledged (HTTP 200, or the queue message
+    is deleted), not posted, logged, and counted in
+    `alert_ingress_stale_transitions_total{mapping}`. An equal time is
+    applied again, which is harmless. The time is recorded only after
+    Alertmanager accepted the alert, so a failed post that is retried is
+    never taken for a stale one.
+  - The record is a least-recently-used set of 10000 alerts, about two
+    megabytes: an estate has hundreds of alarms, so the bound is not
+    reached, and a bound is what stops a stream of distinct alert names from
+    growing memory without limit. An alert pushed out loses its guard until
+    its next message, and each eviction is counted in
+    `alert_ingress_order_evictions_total`; alert on a non-zero rate.
+  - **The record is per pod and in memory**, so it is best-effort. It is
+    empty after a restart, and with several replicas (the chart's default is
+    two) a late message that lands on a replica that has not seen the newer
+    one is not recognised. Nothing is shared between pods on purpose: the
+    only place to share it would be a store this service does not otherwise
+    need, and a store that is down would turn into a reason to drop alerts.
+  - **Why not rely on `startsAt`/`endsAt` alone?** Alertmanager merges two
+    posts of the same alert by when it *received* them: the later receipt
+    wins, and only then are the times compared. Event-time times narrow the
+    damage (a stale `ALARM` now expires `resolveAfter` after its own event,
+    not after now) but do not remove it: a stale `OK` carries an `endsAt` in
+    the past and resolves the alert even though the source's newest state is
+    `ALARM`, and a stale `ALARM` inside its window keeps a resolved alert
+    firing. So the event-time times are kept, for the lifetime they give, and
+    the drop is what makes a stale message harmless. Where the record
+    cannot help (a restart, another replica) the worst case is the old
+    behaviour with a lifetime that starts at the event, not at the delivery;
+    the next transition of the alarm repairs it.
 - **Severity.** The notification does not carry the alarm's tags, only its
   description. The mapping reads `severity=critical|warning|info` from
   `AlarmDescription` and defaults to `warning`; put that token at the end of
@@ -574,11 +622,16 @@ refused while `input.mode` is `http`: `rules.sqsReceiveFailing`
    events do not resolve, so the alert expires rather than lingering. A
    mapping whose source does say when a state ends (a CloudWatch alarm
    back to `OK`) sets `alert.resolved`, and the alert is posted already
-   ended.
+   ended. Such a mapping is ordered by event time: `startsAt` is the
+   event's time, and a message older than the newest applied for the same
+   alert is dropped and counted instead of posted (see "Ordering" under
+   "CloudWatch alarms").
 6. **Count** it: `alert_ingress_messages_total{outcome=received|mapped|unmapped|rejected,mapping=…}`.
    Every 403 is also counted in `alert_ingress_rejected_total{reason}`, where
    `reason` is one of `malformed`, `signature`, `unknown_topic`,
-   `confirmation`, `unsupported_type`.
+   `confirmation`, `unsupported_type`. A stateful message dropped for being
+   older than one already applied is counted in
+   `alert_ingress_stale_transitions_total{mapping}`.
 
 ## Its own deadman
 
@@ -613,7 +666,7 @@ not expose), `selfMonitor` (true: a `PodMonitor` on the metrics port),
 `heartbeat.{match,interval}`,
 `rules.heartbeat.enabled` and `rules.rejectedMessages.{enabled,ratePerSecond,window,for}`,
 `input.{mode,sqs.*}` (see "SQS input"), `serviceAccount.annotations`, `rules.sqsReceiveFailing.{enabled,window,for}`, `rules.sqsMessageAge.{enabled,minutes,for}`, `networkPolicy.egress.sqs`,
-`resolveAfter` (1h; also per mapping, `mappings[].resolveAfter`), `mappings[].alert.resolved` (a template; `true` ends the alert), `networkPolicy.{enabled,alertmanagerPeer,egress.dns,egress.allowCloudHTTPS}`.
+`resolveAfter` (1h; also per mapping, `mappings[].resolveAfter`), `mappings[].alert.resolved` (a template; `true` ends the alert), `mappings[].alert.eventTime` (a template naming when the event happened; orders stateful alerts), `networkPolicy.{enabled,alertmanagerPeer,egress.dns,egress.allowCloudHTTPS}`.
 A `match` value of `"*"` tests only that the path is present.
 
 ## Refusals

@@ -40,6 +40,10 @@
         "resolved": {
           "type": "string",
           "description": "A Go template over the message body. Rendering to `true` posts the alert already ended, which clears the alert with the same labels (a CloudWatch alarm back to OK). Empty or anything else leaves the alert firing."
+        },
+        "eventTime": {
+          "type": "string",
+          "description": "A Go template over the message body that renders when the event happened (a CloudWatch alarm: `{{ .StateChangeTime }}`). A mapping that sets this or `resolved` is stateful: its alerts start at the event time and an older transition of the same alert, arriving after a newer one was applied, is dropped. Empty, or a value that is not a timestamp, falls back to the SNS Timestamp, then to now."
         }
       }
     },
