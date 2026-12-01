@@ -26,6 +26,8 @@ mappings:
     # message is what normally ends it.
     resolveAfter: 24h
     alert:
+      # When the state changed: what orders two messages of one alarm.
+      eventTime: '{{ .StateChangeTime }}'
       alertname: '{{ .AlarmName }}'
       severity: '{{ $s := "" }}{{ with .AlarmDescription }}{{ $s = reFind "severity=(critical|warning|info)" . }}{{ end }}{{ or $s "warning" }}'
       resolved: '{{ eq .NewStateValue "OK" }}'

@@ -47,6 +47,16 @@ type Metrics struct {
 	// address would be unbounded cardinality.
 	AlertmanagerPostFailures prometheus.Counter
 
+	// StaleTransitions counts messages of a stateful mapping dropped
+	// because a newer transition of the same alert had already been
+	// applied, by `mapping` (a mapping's own name: bounded by the config).
+	StaleTransitions *prometheus.CounterVec
+
+	// OrderEvictions counts alert identities pushed out of the bounded
+	// newest-transition record; any rate above zero means the bound is
+	// smaller than the number of live stateful alerts.
+	OrderEvictions prometheus.Counter
+
 	// The queue input's own series, all alert_ingress_sqs_*.
 	SQSReceived      prometheus.Counter
 	SQSProcessed     prometheus.Counter
@@ -82,6 +92,15 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 	m.AlertmanagerPostFailures = prometheus.NewCounter(prometheus.CounterOpts{
 		Name: "alert_ingress_alertmanager_post_failures_total",
 		Help: "POSTs of an alert to one Alertmanager replica that failed, whether or not another replica accepted it.",
+	})
+
+	m.StaleTransitions = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "alert_ingress_stale_transitions_total",
+		Help: "Messages of a stateful mapping dropped because a newer transition of the same alert (by event time) was already applied, by mapping.",
+	}, []string{"mapping"})
+	m.OrderEvictions = prometheus.NewCounter(prometheus.CounterOpts{
+		Name: "alert_ingress_order_evictions_total",
+		Help: "Alert identities evicted from the bounded newest-transition record; their ordering guard is lost until their next message.",
 	})
 
 	m.SQSReceived = prometheus.NewCounter(prometheus.CounterOpts{
@@ -125,7 +144,8 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 		m.SQSRejected.WithLabelValues(r)
 	}
 
-	reg.MustRegister(m.Messages, m.Rejected, m.AlertmanagerPostFailures, m.SQSReceived, m.SQSProcessed, m.SQSDeleted, m.SQSConfirmed, m.SQSFailed,
+	reg.MustRegister(m.Messages, m.Rejected, m.AlertmanagerPostFailures, m.StaleTransitions, m.OrderEvictions,
+		m.SQSReceived, m.SQSProcessed, m.SQSDeleted, m.SQSConfirmed, m.SQSFailed,
 		m.SQSRejected, m.SQSReceiveErrors, m.SQSDeleteErrors, m.SQSOldestAge)
 
 	return m

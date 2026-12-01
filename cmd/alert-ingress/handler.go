@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"sync"
 	"time"
 )
 
@@ -24,6 +25,17 @@ type Server struct {
 	Alertmanager *AlertmanagerClient
 	Metrics      *Metrics
 	Logger       *slog.Logger
+
+	// ledger is the newest applied transition per alert identity; see
+	// ordering.go. Created on first use so a Server needs no constructor.
+	ledgerOnce sync.Once
+	ledger     *transitionLedger
+}
+
+func (s *Server) transitions() *transitionLedger {
+	s.ledgerOnce.Do(func() { s.ledger = newTransitionLedger(orderingCapacity) })
+
+	return s.ledger
 }
 
 func (s *Server) topicAllowed(topic string) bool {
@@ -187,7 +199,7 @@ func (s *Server) Handle(env Envelope, confirm bool) result {
 		Topic: env.TopicArn, Subject: env.Subject, Message: env.Message,
 	})
 
-	return s.deliver(env.TopicArn, "unmapped", "unmapped", labels, annotations, false, 0)
+	return s.deliver(env.TopicArn, "unmapped", "unmapped", labels, annotations, false, 0, nil)
 }
 
 // post renders spec against body and delivers it. If rendering fails —
@@ -207,6 +219,20 @@ func (s *Server) post(m Mapping, body map[string]any, env Envelope) result {
 		resolved, err = renderResolved(m.Alert, body)
 	}
 
+	// A stateful mapping carries the time of the event so deliver can keep
+	// a late message from undoing a newer one.
+	var event *time.Time
+
+	if err == nil && m.Alert.ordered() {
+		var at time.Time
+
+		if at, err = eventTime(m.Alert, body, env.Timestamp, time.Now().UTC()); err == nil {
+			event = &at
+		} else {
+			err = fmt.Errorf("eventTime: %w", err)
+		}
+	}
+
 	if err != nil {
 		s.Logger.Error("rendering mapping template; falling back to CloudEventUnmapped rather than dropping the message",
 			"mapping", mappingName, "error", err)
@@ -216,10 +242,10 @@ func (s *Server) post(m Mapping, body map[string]any, env Envelope) result {
 			Mapping: m.Name, Cause: err.Error(),
 		})
 		mappingName, outcome = "unmapped", "unmapped"
-		resolved, m.ResolveAfter = false, 0
+		resolved, m.ResolveAfter, event = false, 0, nil
 	}
 
-	return s.deliver(env.TopicArn, mappingName, outcome, labels, annotations, resolved, time.Duration(m.ResolveAfter))
+	return s.deliver(env.TopicArn, mappingName, outcome, labels, annotations, resolved, time.Duration(m.ResolveAfter), event)
 }
 
 // deliver POSTs one alert to Alertmanager and reports the outcome. A firing
@@ -229,27 +255,64 @@ func (s *Server) post(m Mapping, body map[string]any, env Envelope) result {
 // logged and answered with a 5xx rather than counted as this outcome: the
 // provider's own retry is what recovers a transient Alertmanager outage,
 // and the message is counted only once that retry actually lands.
-func (s *Server) deliver(topic, mappingName, outcome string, labels, annotations map[string]string, resolved bool, resolveAfter time.Duration) result {
+//
+// event is the time the transition happened, set only for a stateful
+// mapping (see AlertSpec.ordered); nil means a one-shot event, which
+// starts now. With an event time, startsAt is that time (never later than
+// now: a source clock ahead of ours must not post an alert that starts in
+// the future), endsAt is that time + resolveAfter (or that time, for a
+// resolve), and a transition older than the newest one already applied for
+// the same alert is dropped and counted instead of posted: delivery order
+// is not event order, and a late ALARM must not reopen a resolved alarm
+// nor a late OK clear a newer ALARM.
+func (s *Server) deliver(topic, mappingName, outcome string, labels, annotations map[string]string,
+	resolved bool, resolveAfter time.Duration, event *time.Time) result {
 	if resolveAfter == 0 {
 		resolveAfter = time.Duration(s.Config.ResolveAfter)
 	}
 
-	now := time.Now().UTC()
+	startsAt := time.Now().UTC()
+
+	var id identity
+
+	if event != nil {
+		if event.Before(startsAt) {
+			startsAt = *event
+		}
+
+		id = alertIdentity(mappingName, labels)
+
+		if s.transitions().stale(id, startsAt) {
+			s.Logger.Warn("dropping a transition older than the newest applied for the same alert",
+				"mapping", mappingName, "eventTime", startsAt, "alertname", labels["alertname"])
+			s.Metrics.StaleTransitions.WithLabelValues(mappingName).Inc()
+
+			return result{verdict: verdictIgnored, topic: topic}
+		}
+	}
+
 	alert := AlertmanagerAlert{
 		Labels:      labels,
 		Annotations: annotations,
-		StartsAt:    now,
-		EndsAt:      now.Add(resolveAfter),
+		StartsAt:    startsAt,
+		EndsAt:      startsAt.Add(resolveAfter),
 	}
 
 	if resolved {
-		alert.EndsAt = now
+		alert.EndsAt = startsAt
 	}
 
 	if err := s.Alertmanager.Post(alert); err != nil {
 		s.Logger.Error("posting to alertmanager", "mapping", mappingName, "error", err)
 
 		return result{verdict: verdictFailed, topic: topic}
+	}
+
+	if event != nil {
+		// Recorded only once Alertmanager has the alert: a failed post is
+		// retried by the provider, and the retry must not find itself
+		// "already applied".
+		s.Metrics.OrderEvictions.Add(float64(s.transitions().record(id, startsAt)))
 	}
 
 	s.Metrics.Messages.WithLabelValues(outcome, mappingName).Inc()

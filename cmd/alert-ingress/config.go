@@ -57,6 +57,14 @@ type AlertSpec struct {
 	// value is today's behaviour: a firing alert. The labels must not
 	// depend on the state, or the resolve names a different alert.
 	Resolved string `yaml:"resolved"`
+	// EventTime is an optional template naming when the event happened
+	// (CloudWatch: `{{ .StateChangeTime }}`). A mapping that sets it, or
+	// sets Resolved, is a stateful source: its alerts take their startsAt
+	// from the event time, and a transition older than the newest one
+	// already applied for the same alert is dropped (see ordering.go). A
+	// value that is empty or not a timestamp falls back to the SNS
+	// Timestamp, then to now.
+	EventTime string `yaml:"eventTime"`
 }
 
 // Mapping is one entry of `mappings`, tried in the order they are
