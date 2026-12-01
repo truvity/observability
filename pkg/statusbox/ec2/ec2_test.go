@@ -182,6 +182,20 @@ func TestInstanceTypeOverrideChoosesTheImage(t *testing.T) {
 	require.Equal(t, "t3.small", rec.only(t, "aws:ec2/launchTemplate:LaunchTemplate").Mappable()["instanceType"])
 }
 
+// TestImageIDPinsTheImage: with ImageID set the launch template carries exactly
+// that image, not the one the public parameter names (the recorder answers every
+// parameter lookup with ami-0example); without it the lookup stays.
+func TestImageIDPinsTheImage(t *testing.T) {
+	a := validArgs()
+	a.ImageID = "ami-0123456789abcdef0"
+
+	lt := run(t, a).only(t, "aws:ec2/launchTemplate:LaunchTemplate").Mappable()
+	require.Equal(t, "ami-0123456789abcdef0", lt["imageId"])
+
+	lt = run(t, validArgs()).only(t, "aws:ec2/launchTemplate:LaunchTemplate").Mappable()
+	require.Equal(t, "ami-0example", lt["imageId"], "no ImageID: the lookup, as before")
+}
+
 func TestSecurityGroupAdmitsOnlyThePrivatePortFromThePeer(t *testing.T) {
 	rec := run(t, validArgs())
 	sg := rec.only(t, "aws:ec2/securityGroup:SecurityGroup").Mappable()

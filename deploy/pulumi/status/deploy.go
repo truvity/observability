@@ -142,6 +142,11 @@ type (
 		// InstanceType defaults to the package's (t4g.nano).
 		InstanceType string
 
+		// ImageID pins the box's image (see ec2.Args.ImageID). Empty keeps the
+		// lookup of the newest Amazon Linux 2023 image on every run, so a
+		// caller that does not set it sees no change.
+		ImageID string
+
 		// SSH, when set, adds SSH access through opkssh and OpenBAO host
 		// certificates, and TCP 22 from SSH.IngressCIDRs. Nil changes nothing.
 		// It needs a Graviton InstanceType.
@@ -308,6 +313,7 @@ func deployEC2(c *pulumi.Context, logger *slog.Logger, in Inputs, instances []st
 		PermissionsBoundary: in.EC2.PermissionsBoundary,
 		SessionManager:      in.EC2.SessionManager,
 		InstanceType:        in.EC2.InstanceType,
+		ImageID:             in.EC2.ImageID,
 		SSH:                 in.EC2.SSH,
 		SelfRegister:        in.EC2.SelfRegister,
 		Provider:            in.BoxProvider,

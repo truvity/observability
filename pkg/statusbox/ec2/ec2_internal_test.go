@@ -149,6 +149,9 @@ func TestValidateRefusals(t *testing.T) {
 		"bad instance type":      {func(a *Args) { a.InstanceType = "nano" }, "InstanceType"},
 		"small root":             {func(a *Args) { a.RootVolumeGiB = 4 }, "RootVolumeGiB"},
 		"negative health":        {func(a *Args) { a.HealthFailMinutes = -1 }, "HealthFailMinutes"},
+		"image not an id":        {func(a *Args) { a.ImageID = "al2023-ami-2023.12" }, "ImageID"},
+		"image id upper case":    {func(a *Args) { a.ImageID = "ami-0E848DC82B44D822D" }, "ImageID"},
+		"image id too short":     {func(a *Args) { a.ImageID = "ami-0123456" }, "ImageID"},
 		"not sqlite": {func(a *Args) {
 			a.Instances[0].Config = "storage:\n  type: memory\nendpoints: []\n"
 		}, "storage.type: sqlite"},

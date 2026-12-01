@@ -250,6 +250,16 @@ func TestDeployCreatesAGroup(t *testing.T) {
 	}
 }
 
+// EC2Inputs.ImageID reaches the launch template; unset, the template takes the
+// lookup's answer (the mocks answer every lookup with nothing).
+func TestDeployPassesTheImageID(t *testing.T) {
+	pinned := deployWithInputs(t, func(in *Inputs) { in.EC2.ImageID = "ami-0123456789abcdef0" })
+	assert.Equal(t, "ami-0123456789abcdef0", pinned.input("aws:ec2/launchTemplate:LaunchTemplate", "status", "imageId"))
+
+	unpinned := deployWithInputs(t, func(*Inputs) {})
+	assert.NotEqual(t, "ami-0123456789abcdef0", unpinned.input("aws:ec2/launchTemplate:LaunchTemplate", "status", "imageId"))
+}
+
 func TestDeployPublicPageNeedsItsParameters(t *testing.T) {
 	err := pulumi.RunErr(func(c *pulumi.Context) error {
 		return Deploy(c, slog.New(slog.DiscardHandler), Inputs{PublicHostname: "status.example.com"})
