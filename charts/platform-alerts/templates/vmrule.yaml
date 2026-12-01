@@ -406,14 +406,32 @@ spec:
         # mounts the claim (several, for a ReadWriteMany volume) is its own
         # observation of its own mount, and a wrong mount on ANY one node
         # is the failure, so every mount keeps its identity (`group_left`).
+        #
+        # Expanding a claim raises exactly the request this divides by; the
+        # resizer grows the volume and the kubelet the filesystem afterwards,
+        # minutes or (a provider that refuses a second modification) hours
+        # later. A claim carrying a resize condition is therefore skipped
+        # here (`unless`, deduplicated like the request) and reported by
+        # VolumeResizeStuck / VolumeResizeFailed below. `for` rides out the
+        # minutes before the resizer sets `Resizing`.
+        {{- $rc := `condition=~"Resizing|FileSystemResizePending|ControllerResizeError|NodeResizeError", status="true"` }}
         - alert: VolumeSmallerThanClaimed
           expr: >-
-            kubelet_volume_stats_capacity_bytes{namespace=~"{{ $ns }}"}
-            / on ({{ $c }}namespace, persistentvolumeclaim) group_left()
-            max by ({{ $c }}namespace, persistentvolumeclaim) (
-              kube_persistentvolumeclaim_resource_requests_storage_bytes{namespace=~"{{ $ns }}"}
+            (
+              kubelet_volume_stats_capacity_bytes{namespace=~"{{ $ns }}"}
+              / on ({{ $c }}namespace, persistentvolumeclaim) group_left()
+              max by ({{ $c }}namespace, persistentvolumeclaim) (
+                kube_persistentvolumeclaim_resource_requests_storage_bytes{namespace=~"{{ $ns }}"}
+              )
+              < {{ $g.minCapacityRatio }}
             )
-            < {{ $g.minCapacityRatio }}
+            unless on ({{ $c }}namespace, persistentvolumeclaim)
+            max by ({{ $c }}namespace, persistentvolumeclaim) (
+              kube_persistentvolumeclaim_status_condition{namespace=~"{{ $ns }}", {{ $rc }}} == 1
+            )
+          {{- with $g.for }}
+          for: {{ . }}
+          {{- end }}
           labels:
             {{- include "platform-alerts.labels" (dict "root" $ "severity" $g.severity) | nindent 12 }}
           annotations:
@@ -424,6 +442,62 @@ spec:
               node's root filesystem. Data written since it started is not on the
               volume.
             {{- with (include "platform-alerts.runbook" (dict "root" $ "alert" "VolumeSmallerThanClaimed")) }}{{ . | nindent 12 }}{{- end }}
+        {{- $rz := $g.resize | default dict }}
+        {{- if $rz.enabled }}
+        # An expansion that does not complete: the provider still growing
+        # the volume (`Resizing`), or the kubelet not growing the filesystem
+        # of a volume it mounts (`FileSystemResizePending`), for `stuckFor`.
+        # A filesystem resize waits for a pod to mount the volume, so it
+        # counts only while a kubelet reports the mount.
+        - alert: VolumeResizeStuck
+          expr: >-
+            max by ({{ $b }}namespace, persistentvolumeclaim, condition) (
+              kube_persistentvolumeclaim_status_condition{namespace=~"{{ $ns }}", condition="Resizing", status="true"} == 1
+            )
+            or
+            (
+              max by ({{ $b }}namespace, persistentvolumeclaim, condition) (
+                kube_persistentvolumeclaim_status_condition{namespace=~"{{ $ns }}", condition="FileSystemResizePending", status="true"} == 1
+              )
+              and on ({{ $c }}namespace, persistentvolumeclaim)
+              kubelet_volume_stats_capacity_bytes{namespace=~"{{ $ns }}"}
+            )
+          for: {{ $rz.stuckFor }}
+          labels:
+            {{- include "platform-alerts.labels" (dict "root" $ "severity" $rz.severity) | nindent 12 }}
+          annotations:
+            summary: "PVC {{`{{ $labels.namespace }}`}}/{{`{{ $labels.persistentvolumeclaim }}`}} has been {{`{{ $labels.condition }}`}} for {{ $rz.stuckFor }}"
+            description: >-
+              The claim's expansion has not completed within {{ $rz.stuckFor }}.
+              Resizing is the storage provider growing the volume,
+              FileSystemResizePending the kubelet growing the filesystem of a
+              mounted volume. Read the claim's events (`kubectl -n
+              {{`{{ $labels.namespace }}`}} describe pvc {{`{{ $labels.persistentvolumeclaim }}`}}`);
+              a provider can refuse a second modification for hours (EBS
+              allows one per volume in six hours).
+            {{- with (include "platform-alerts.runbook" (dict "root" $ "alert" "VolumeResizeStuck")) }}{{ . | nindent 12 }}{{- end }}
+        # An expansion that failed: the resize error conditions Kubernetes
+        # sets since 1.31 (RecoverVolumeExpansionFailure). The volume keeps
+        # its old size and works; it is not the unmounted volume
+        # VolumeSmallerThanClaimed is for.
+        - alert: VolumeResizeFailed
+          expr: >-
+            max by ({{ $b }}namespace, persistentvolumeclaim, condition) (
+              kube_persistentvolumeclaim_status_condition{namespace=~"{{ $ns }}", condition=~"ControllerResizeError|NodeResizeError", status="true"} == 1
+            )
+          for: {{ $rz.failedFor }}
+          labels:
+            {{- include "platform-alerts.labels" (dict "root" $ "severity" $rz.severity) | nindent 12 }}
+          annotations:
+            summary: "PVC {{`{{ $labels.namespace }}`}}/{{`{{ $labels.persistentvolumeclaim }}`}} cannot be expanded ({{`{{ $labels.condition }}`}})"
+            description: >-
+              The claim carries {{`{{ $labels.condition }}`}}, so its expansion
+              failed and the volume keeps its old size. Read the condition's
+              message and the claim's events (`kubectl -n {{`{{ $labels.namespace }}`}}
+              describe pvc {{`{{ $labels.persistentvolumeclaim }}`}}`); fix the
+              cause, or lower the request back to a size the provider accepts.
+            {{- with (include "platform-alerts.runbook" (dict "root" $ "alert" "VolumeResizeFailed")) }}{{ . | nindent 12 }}{{- end }}
+        {{- end }}
     {{- end }}
     {{- if .Values.groups.storeLimits.enabled }}
     {{- $g := .Values.groups.storeLimits }}
@@ -1263,9 +1337,26 @@ spec:
         # sidecar does not answer, which is a broker down, a broker not
         # ready, or the sidecar itself dead. `max by (pod)` so a pod whose
         # address changed on restart reads as one broker, not two.
+        #
+        # A broker pod that is Pending (its node reclaimed, its zonal volume
+        # pinning it where nothing schedules) has no IP, so service
+        # discovery makes no target for it and its `up` STOPS rather than
+        # turning 0. The second branch is that: a broker (StatefulSet pod
+        # names are stable) that reported within `brokerLookback` and has no
+        # current `up`. Where kube-state-metrics lists pods in the brokers'
+        # namespace on that cluster, the pod must still exist
+        # (`kube_pod_info`), so a scale-down resolves at once; where it
+        # lists none, the lookback alone decides.
+        {{- $cl := $.Values.clusterLabel }}
+        {{- $missing := printf `(group by (%spod) (max_over_time(up{job="%s"}[%s])) unless on (%spod) group by (%spod) (up{job="%s"}))` $b $job $g.brokerLookback $c $c $job }}
+        {{- $pods := printf `kube_pod_info{namespace="%s"}` $g.memory.namespace }}
         - alert: NATSBrokerDown
           expr: >-
-            max by ({{ $b }}pod) (up{job="{{ $job }}"}) == 0
+            (max by ({{ $b }}pod) (up{job="{{ $job }}"}) == 0)
+            or
+            ({{ $missing }} and on ({{ $c }}pod) group by ({{ $c }}pod) ({{ $pods }}))
+            or
+            ({{ $missing }} unless on ({{ $cl }}) group by ({{ $cl }}) ({{ $pods }}))
           for: {{ $g.brokerDownFor }}
           labels:
             {{- include "platform-alerts.labels" (dict "root" $ "severity" $g.severity "omit" $omit) | nindent 12 }}
@@ -1273,7 +1364,8 @@ spec:
             summary: "NATS broker {{`{{ $labels.pod }}`}} has not answered its metrics scrape for {{ $g.brokerDownFor }}"
             description: >-
               The exporter of NATS broker {{`{{ $labels.pod }}`}} (job {{ $job }}) has
-              been down for {{ $g.brokerDownFor }}. With three brokers the cluster and JetStream
+              been down, or has had no scrape target at all (a Pending pod has
+              no IP), for {{ $g.brokerDownFor }}. With three brokers the cluster and JetStream
               keep a quorum through one loss, but not two. Check
               `kubectl -n <namespace> get pods` and the pod's events and logs.
             {{- with (include "platform-alerts.runbook" (dict "root" $ "alert" "NATSBrokerDown")) }}{{ . | nindent 12 }}{{- end }}
@@ -2021,15 +2113,20 @@ spec:
               throttling or a bad spec: the controller's log names the
               resource.
             {{- with (include "platform-alerts.runbook" (dict "root" $ "alert" "ACKReconcileErrors")) }}{{ . | nindent 12 }}{{- end }}
-        # Terminal reconcile errors: an EVENT, not a state.
+        {{- if ($g.terminalErrors).enabled }}
+        # Terminal reconcile errors: an EVENT, not a state. Opt-in
+        # (`terminalErrors.enabled`), because an ACK controller never moves
+        # this counter: the ACK runtime's HandleReconcileError returns nil to
+        # controller-runtime for a resource that ends in ACK.Terminal, so
+        # controller-runtime counts that reconcile as a success, and ACK's
+        # own TerminalError does not wrap controller-runtime's. Only for a
+        # controller known to return controller-runtime terminal errors.
         #
-        # A terminal error is one the controller will not retry (an invalid
-        # spec, a name that is taken). The counter only moves when the error
-        # is first found, so the alert lasts `window` and then resolves with
-        # the resource possibly still broken: "resolved" here means only "no
-        # new terminal error within the window". The `ACK.Terminal` condition
-        # on the object is what stays; `terminalCondition` below alerts on
-        # that, per object.
+        # The counter only moves when the error is first found, so the alert
+        # lasts `window` and then resolves with the resource possibly still
+        # broken: "resolved" here means only "no new terminal error within
+        # the window". The `ACK.Terminal` condition on the object is what
+        # stays; `terminalCondition` below alerts on that, per object.
         - alert: ACKTerminalReconcileErrors
           expr: >-
             sum by ({{ $b }}namespace, controller) (
@@ -2053,9 +2150,12 @@ spec:
               {{- if ($g.terminalCondition).enabled }} (ACKResourceTerminal
               tracks it per object){{ end }}.
             {{- with (include "platform-alerts.runbook" (dict "root" $ "alert" "ACKTerminalReconcileErrors")) }}{{ . | nindent 12 }}{{- end }}
+        {{- end }}
         {{- if ($g.terminalCondition).enabled }}
         {{- $tc := $g.terminalCondition }}
-        # An ACK resource that carries ACK.Terminal=True: a STATE, per object.
+        # An ACK resource that carries ACK.Terminal=True: a STATE, per object,
+        # and the group's terminal coverage (on with the group): no
+        # controller metric says that an object is terminal.
         #
         # `ack_resource_condition` is kube-state-metrics' customResourceState
         # (charts/observability-emitters
@@ -2340,30 +2440,50 @@ spec:
         # cert-manager's), which the emitters keep under honor_labels: false.
         # `> 0` skips a Certificate that has not been issued yet (0 means no
         # expiry known; NotReady below covers it).
-        - alert: CertificateExpiringSoon
+        #
+        # The alerts are about a renewal that has not happened, so the time
+        # left is compared with the SMALLER of a fixed number of days and a
+        # fraction of the certificate's renewal window: expiry minus
+        # `certmanager_certificate_renewal_timestamp_seconds`, the time
+        # cert-manager renews it (`renewBefore`, 1/3 of `duration` by
+        # default). Until the renewal time the time left is above the whole
+        # window, so a healthy certificate of any duration never fires; a
+        # fixed 14d / 3d alone fired for the whole life of every
+        # certificate shorter than that. For a 90-day ACME certificate (a
+        # 30-day window) the fixed days are the smaller. A Certificate with
+        # no renewal series (`or` branch) keeps the fixed days.
+        {{- $exp := printf `max by (%sexported_namespace, name) (certmanager_certificate_expiration_timestamp_seconds{exported_namespace=~"%s"} > 0)` $b $cns }}
+        {{- $win := printf `(%s - max by (%sexported_namespace, name) (certmanager_certificate_renewal_timestamp_seconds{exported_namespace=~"%s"} > 0))` $exp $b $cns }}
+        {{- range $t := list (dict "alert" "CertificateExpiringSoon" "days" $g.warningDays "ratio" $g.warningRenewalRatio "severity" $g.warningSeverity) (dict "alert" "CertificateExpiryCritical" "days" $g.criticalDays "ratio" $g.criticalRenewalRatio "severity" $g.criticalSeverity) }}
+        - alert: {{ $t.alert }}
           expr: >-
-            max by ({{ $b }}exported_namespace, name) (certmanager_certificate_expiration_timestamp_seconds{exported_namespace=~"{{ $cns }}"} > 0)
-            - time() < {{ $g.warningDays }} * 86400
+            {{ $exp }} - time()
+            < (
+              clamp_max({{ $win }} * {{ $t.ratio }}, {{ $t.days }} * 86400)
+              or
+              {{ $exp }} * 0 + {{ $t.days }} * 86400
+            )
           labels:
-            {{- include "platform-alerts.labels" (dict "root" $ "severity" $g.warningSeverity "omit" $omit "family" "CertificateExpiry" "resource" `{{ if and $labels.exported_namespace $labels.name }}{{ $labels.exported_namespace }}/{{ $labels.name }}{{ end }}`) | nindent 12 }}
+            {{- include "platform-alerts.labels" (dict "root" $ "severity" $t.severity "omit" $omit "family" "CertificateExpiry" "resource" `{{ if and $labels.exported_namespace $labels.name }}{{ $labels.exported_namespace }}/{{ $labels.name }}{{ end }}`) | nindent 12 }}
           annotations:
-            summary: "Certificate {{`{{ $labels.exported_namespace }}`}}/{{`{{ $labels.name }}`}} expires in under {{ $g.warningDays }} days"
+            {{- if eq $t.alert "CertificateExpiringSoon" }}
+            summary: "Certificate {{`{{ $labels.exported_namespace }}`}}/{{`{{ $labels.name }}`}} is overdue for renewal and expires in {{`{{ $value | humanizeDuration }}`}}"
             description: >-
-              cert-manager renews well before expiry, so a certificate this close has
-              not been renewed: check the Certificate's conditions and its issuer.
-            {{- with (include "platform-alerts.runbook" (dict "root" $ "alert" "CertificateExpiringSoon")) }}{{ . | nindent 12 }}{{- end }}
-        - alert: CertificateExpiryCritical
-          expr: >-
-            max by ({{ $b }}exported_namespace, name) (certmanager_certificate_expiration_timestamp_seconds{exported_namespace=~"{{ $cns }}"} > 0)
-            - time() < {{ $g.criticalDays }} * 86400
-          labels:
-            {{- include "platform-alerts.labels" (dict "root" $ "severity" $g.criticalSeverity "omit" $omit "family" "CertificateExpiry" "resource" `{{ if and $labels.exported_namespace $labels.name }}{{ $labels.exported_namespace }}/{{ $labels.name }}{{ end }}`) | nindent 12 }}
-          annotations:
-            summary: "Certificate {{`{{ $labels.exported_namespace }}`}}/{{`{{ $labels.name }}`}} expires in under {{ $g.criticalDays }} days"
+              Less than {{ round (mulf $t.ratio 100) 0 }}% of its renewal window, and less
+              than {{ $t.days }} days, are left before this certificate expires, so
+              cert-manager has been failing to renew it for a while: check the
+              Certificate's conditions, its latest CertificateRequest and its
+              issuer.
+            {{- else }}
+            summary: "Certificate {{`{{ $labels.exported_namespace }}`}}/{{`{{ $labels.name }}`}} expires in {{`{{ $value | humanizeDuration }}`}} without having been renewed"
             description: >-
-              The certificate is about to expire (or has). Whatever serves it will
-              start failing TLS handshakes.
-            {{- with (include "platform-alerts.runbook" (dict "root" $ "alert" "CertificateExpiryCritical")) }}{{ . | nindent 12 }}{{- end }}
+              Less than {{ round (mulf $t.ratio 100) 0 }}% of its renewal window, and less
+              than {{ $t.days }} days, are left before this certificate expires (or it
+              has expired). Whatever serves it will start failing TLS
+              handshakes.
+            {{- end }}
+            {{- with (include "platform-alerts.runbook" (dict "root" $ "alert" $t.alert)) }}{{ . | nindent 12 }}{{- end }}
+        {{- end }}
         - alert: CertificateNotReady
           expr: >-
             max by ({{ $b }}exported_namespace, name) (certmanager_certificate_ready_status{exported_namespace=~"{{ $cns }}", condition="True"}) == 0

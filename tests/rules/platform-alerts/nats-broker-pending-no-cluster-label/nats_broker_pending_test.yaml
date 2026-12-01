@@ -1,0 +1,42 @@
+rule_files:
+- rules.yaml
+evaluation_interval: 1m
+tests:
+- name: '#528 without a cluster label: a Pending broker kube-state-metrics lists fires, a scaled-down one does not'
+  interval: 1m
+  input_series:
+  - series: up{job="nats/nats",namespace="nats",pod="nats-0"}
+    values: 1x40
+  - series: up{job="nats/nats",namespace="nats",pod="nats-1"}
+    values: 1x10 _x30
+  - series: up{job="nats/nats",namespace="nats",pod="nats-3"}
+    values: 1x10 _x30
+  - series: kube_pod_info{namespace="nats",pod="nats-0"}
+    values: 1x40
+  - series: kube_pod_info{namespace="nats",pod="nats-1"}
+    values: 1x40
+  alert_rule_test:
+  - eval_time: 25m
+    groupname: platform-alerts.nats
+    alertname: NATSBrokerDown
+    exp_alerts:
+    - exp_labels: {severity: critical, pod: nats-1}
+      exp_annotations:
+        summary: NATS broker nats-1 has not answered its metrics scrape for 5m
+        description: The exporter of NATS broker nats-1 (job nats/nats) has been down, or has had no scrape target at all (a Pending pod has no IP), for 5m. With three brokers the cluster and JetStream keep a quorum through one loss, but not two. Check `kubectl -n <namespace> get pods` and the pod's events and logs.
+- name: '#528 without a cluster label and without kube-state-metrics: the lookback decides'
+  interval: 1m
+  input_series:
+  - series: up{job="nats/nats",namespace="nats",pod="nats-0"}
+    values: 1x40
+  - series: up{job="nats/nats",namespace="nats",pod="nats-1"}
+    values: 1x10 _x30
+  alert_rule_test:
+  - eval_time: 25m
+    groupname: platform-alerts.nats
+    alertname: NATSBrokerDown
+    exp_alerts:
+    - exp_labels: {severity: critical, pod: nats-1}
+      exp_annotations:
+        summary: NATS broker nats-1 has not answered its metrics scrape for 5m
+        description: The exporter of NATS broker nats-1 (job nats/nats) has been down, or has had no scrape target at all (a Pending pod has no IP), for 5m. With three brokers the cluster and JetStream keep a quorum through one loss, but not two. Check `kubectl -n <namespace> get pods` and the pod's events and logs.

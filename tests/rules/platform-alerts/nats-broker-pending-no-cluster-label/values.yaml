@@ -1,0 +1,10 @@
+# NATSBrokerDown (#528) with `clusterLabel: ""`: the kube-state-metrics
+# gate matches on no label at all (`on ()`), a single-cluster store.
+stores:
+  - name: metrics
+    rowsMetric: example_rows_inserted_total
+    selector: 'job="metrics"'
+clusterLabel: ""
+groups:
+  nats:
+    enabled: true

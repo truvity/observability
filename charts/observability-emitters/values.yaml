@@ -1685,7 +1685,8 @@ kube-state-metrics:
   #                           rules read kube_cronjob_status_last_successful_time,
   #                           kube_cronjob_created and kube_job_failed.
   #   persistentvolumeclaims - VolumeSmallerThanClaimed reads
-  #                           kube_persistentvolumeclaim_resource_requests_storage_bytes.
+  #                           kube_persistentvolumeclaim_resource_requests_storage_bytes,
+  #                           and the resize rules kube_persistentvolumeclaim_status_condition.
   #   pods, nodes           - a fleet's own crashloop and node-pressure
   #                           rules read kube_pod_container_status_restarts_total
   #                           and kube_node_status_condition; neither ships

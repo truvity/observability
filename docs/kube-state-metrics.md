@@ -72,8 +72,8 @@ kinds. This chart ships eleven:
 | Kind | Why it is in |
 |---|---|
 | `cronjobs`, `jobs` | `kube_cronjob_status_last_successful_time`, `kube_cronjob_created` and `kube_job_failed` (the Job's terminal Failed condition) — `platform-alerts`' `CronJobNotSucceeding` / `BackupJobFailed`, and this stack's own `selfAlerts.snapshotAge`. `BackupJobFailed` also reads `kube_job_created` and `kube_job_owner`, both part of the same `jobs` collector, to find the newest Job of each CronJob — see docs/safety.md, "A failed backup Job that never clears". |
-| `persistentvolumeclaims` | `kube_persistentvolumeclaim_resource_requests_storage_bytes` — `platform-alerts`' `VolumeSmallerThanClaimed`. |
-| `pods` | `kube_pod_container_status_restarts_total` — a fleet's crashloop rule, the documented reason a fleet installs this chart at all. |
+| `persistentvolumeclaims` | `kube_persistentvolumeclaim_resource_requests_storage_bytes` and `kube_persistentvolumeclaim_status_condition` (the resize conditions) — `platform-alerts`' `VolumeSmallerThanClaimed`, `VolumeResizeStuck` and `VolumeResizeFailed`. |
+| `pods` | `kube_pod_container_status_restarts_total` — a fleet's crashloop rule, the documented reason a fleet installs this chart at all. `kube_pod_info` — `platform-alerts`' `NATSBrokerDown`, to tell a Pending broker from one removed by a scale-down. |
 | `nodes` | `kube_node_status_condition` — a fleet's node-pressure rule. |
 | `deployments`, `replicasets`, `statefulsets`, `daemonsets` | The standard "is a rollout stuck" surface: desired vs. ready/updated replicas, one series family per controller kind. |
 | `namespaces` | `kube_namespace_status_phase` — a namespace stuck `Terminating`. One series per namespace; cheap. |

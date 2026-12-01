@@ -22,9 +22,23 @@ spec:
         # sidecar does not answer, which is a broker down, a broker not
         # ready, or the sidecar itself dead. `max by (pod)` so a pod whose
         # address changed on restart reads as one broker, not two.
+        #
+        # A broker pod that is Pending (its node reclaimed, its zonal volume
+        # pinning it where nothing schedules) has no IP, so service
+        # discovery makes no target for it and its `up` STOPS rather than
+        # turning 0. The second branch is that: a broker (StatefulSet pod
+        # names are stable) that reported within `brokerLookback` and has no
+        # current `up`. Where kube-state-metrics lists pods in the brokers'
+        # namespace on that cluster, the pod must still exist
+        # (`kube_pod_info`), so a scale-down resolves at once; where it
+        # lists none, the lookback alone decides.
         - alert: NATSBrokerDown
           expr: >-
-            max by (k8s_cluster_name, pod) (up{job="nats/nats"}) == 0
+            (max by (k8s_cluster_name, pod) (up{job="nats/nats"}) == 0)
+            or
+            ((group by (k8s_cluster_name, pod) (max_over_time(up{job="nats/nats"}[1h])) unless on (k8s_cluster_name, pod) group by (k8s_cluster_name, pod) (up{job="nats/nats"})) and on (k8s_cluster_name, pod) group by (k8s_cluster_name, pod) (kube_pod_info{namespace="nats"}))
+            or
+            ((group by (k8s_cluster_name, pod) (max_over_time(up{job="nats/nats"}[1h])) unless on (k8s_cluster_name, pod) group by (k8s_cluster_name, pod) (up{job="nats/nats"})) unless on (k8s_cluster_name) group by (k8s_cluster_name) (kube_pod_info{namespace="nats"}))
           for: 5m
           labels:
             severity: critical
@@ -32,7 +46,8 @@ spec:
             summary: "NATS broker {{ $labels.pod }} has not answered its metrics scrape for 5m"
             description: >-
               The exporter of NATS broker {{ $labels.pod }} (job nats/nats) has
-              been down for 5m. With three brokers the cluster and JetStream
+              been down, or has had no scrape target at all (a Pending pod has
+              no IP), for 5m. With three brokers the cluster and JetStream
               keep a quorum through one loss, but not two. Check
               `kubectl -n <namespace> get pods` and the pod's events and logs.
             runbook_url: "https://runbooks.example.com/NATSBrokerDown"

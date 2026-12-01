@@ -30,9 +30,16 @@ func TestGenericGapsRenderTheirExpressions(t *testing.T) {
 		return `histogram_quantile(0.99, sum by (` + c + `, envoy_cluster_name, le) (rate(envoy_cluster_upstream_rq_time_bucket{` + sel + `}[5m]))) > ` + th +
 			` and on (` + c + `, envoy_cluster_name) ` + traffic + ` >= 0.1`
 	}
-	exp := func(days string) string {
-		return `max by (` + c + `, exported_namespace, name) (` +
-			`certmanager_certificate_expiration_timestamp_seconds{exported_namespace=~"^(platform)$"} > 0) - time() < ` + days + ` * 86400`
+	// The time left against the smaller of the fixed days and a fraction
+	// of the renewal window (#532); the fixed days alone without a renewal
+	// series.
+	exp := func(days, ratio string) string {
+		e := `max by (` + c + `, exported_namespace, name) (` +
+			`certmanager_certificate_expiration_timestamp_seconds{exported_namespace=~"^(platform)$"} > 0)`
+		r := `max by (` + c + `, exported_namespace, name) (` +
+			`certmanager_certificate_renewal_timestamp_seconds{exported_namespace=~"^(platform)$"} > 0)`
+		return e + ` - time() < ( clamp_max((` + e + ` - ` + r + `) * ` + ratio + `, ` + days + ` * 86400) or ` +
+			e + ` * 0 + ` + days + ` * 86400 )`
 	}
 
 	ready := `certmanager_certificate_ready_status{exported_namespace=~"^(platform)$", condition="True"}`
@@ -62,8 +69,8 @@ func TestGenericGapsRenderTheirExpressions(t *testing.T) {
 				"", "warning"},
 		},
 		"platform-alerts.certificates": {
-			"CertificateExpiringSoon":   {exp("14"), "", "warning"},
-			"CertificateExpiryCritical": {exp("3"), "", "critical"},
+			"CertificateExpiringSoon":   {exp("14", "0.5"), "", "warning"},
+			"CertificateExpiryCritical": {exp("3", "0.1"), "", "critical"},
 			"CertificateNotReady": {
 				`max by (` + c + `, exported_namespace, name) (` + ready + `) == 0`, "15m", "warning"},
 		},

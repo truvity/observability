@@ -1,0 +1,98 @@
+# groups.ack with its defaults, against the series a real ACK controller
+# exports when one of its objects reaches ACK.Terminal (#524: s3-controller
+# 1.16.0, ACK runtime v0.68.0, controller-runtime v0.23.0). The runtime's
+# HandleReconcileError returns nil to controller-runtime for ackerr.Terminal,
+# so the reconcile is counted as a success and
+# controller_runtime_terminal_reconcile_errors_total never moves. The object
+# turns terminal at 5m and stays terminal. The per-object condition is what
+# says so: ACKResourceTerminal, on by default with the group.
+rule_files:
+- rules.yaml
+evaluation_interval: 1m
+tests:
+- name: '#524 reproducer, corrected: an object in ACK.Terminal alerts with the ack defaults (real controller series)'
+  interval: 1m
+  input_series:
+  - series: 'controller_runtime_terminal_reconcile_errors_total{k8s_cluster_name="a",namespace="ack-system",controller="bucket"}'
+    values: '0x90'
+  - series: 'controller_runtime_reconcile_total{k8s_cluster_name="a",namespace="ack-system",controller="bucket",result="success"}'
+    values: '0x4 1x85'
+  - series: 'controller_runtime_reconcile_errors_total{k8s_cluster_name="a",namespace="ack-system",controller="bucket"}'
+    values: '0x90'
+  - series: 'ack_resource_condition{k8s_cluster_name="a",customresource_group="s3.services.k8s.aws",customresource_kind="Bucket",customresource_version="v1alpha1",namespace="team-a",name="example-terminal",type="ACK.Terminal"}'
+    values: '_x4 1x85'
+  - series: 'ack_resource_condition{k8s_cluster_name="a",customresource_group="s3.services.k8s.aws",customresource_kind="Bucket",customresource_version="v1alpha1",namespace="team-a",name="example-terminal",type="ACK.ResourceSynced"}'
+    values: '0x90'
+  alert_rule_test:
+  - eval_time: 30m
+    groupname: platform-alerts.ack
+    alertname: ACKResourceTerminal
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        k8s_cluster_name: a
+        customresource_group: s3.services.k8s.aws
+        customresource_kind: Bucket
+        namespace: team-a
+        name: example-terminal
+      exp_annotations:
+        summary: ACK Bucket team-a/example-terminal is in a terminal state
+        description: 'The Bucket example-terminal in team-a has carried the condition ACK.Terminal=True for 15m: its controller will not retry it until its spec changes. Read the condition''s message (`kubectl -n team-a get Bucket example-terminal -o yaml`), fix the spec or the AWS side it names, or delete the object. This alert resolves when the condition clears or the object is deleted.'
+  - eval_time: 30m
+    groupname: platform-alerts.ack
+    alertname: ACKTerminalReconcileErrors
+    exp_alerts: []
+  - eval_time: 30m
+    groupname: platform-alerts.ack
+    alertname: ACKResourceConditionsAbsent
+    exp_alerts: []
+- name: a retryable failure (ACK.Recoverable) is ACKReconcileErrors, never the terminal alert
+  interval: 1m
+  input_series:
+  - series: 'controller_runtime_reconcile_errors_total{k8s_cluster_name="a",namespace="ack-system",controller="bucket"}'
+    values: '0+1x90'
+  - series: 'controller_runtime_terminal_reconcile_errors_total{k8s_cluster_name="a",namespace="ack-system",controller="bucket"}'
+    values: '0x90'
+  - series: 'ack_resource_condition{k8s_cluster_name="a",customresource_group="s3.services.k8s.aws",customresource_kind="Bucket",customresource_version="v1alpha1",namespace="team-a",name="example-ok",type="ACK.Recoverable"}'
+    values: '1x90'
+  - series: 'ack_resource_condition{k8s_cluster_name="a",customresource_group="s3.services.k8s.aws",customresource_kind="Bucket",customresource_version="v1alpha1",namespace="team-a",name="example-ok",type="ACK.ResourceSynced"}'
+    values: '0x90'
+  alert_rule_test:
+  - eval_time: 40m
+    groupname: platform-alerts.ack
+    alertname: ACKResourceTerminal
+    exp_alerts: []
+  - eval_time: 40m
+    groupname: platform-alerts.ack
+    alertname: ACKReconcileErrors
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        k8s_cluster_name: a
+        namespace: ack-system
+        controller: bucket
+      exp_annotations:
+        summary: ACK controller ack-system keeps failing to reconcile bucket
+        description: 'The controller in ack-system has recorded reconcile errors on bucket for 15m. The resources are retried and may be failing on AWS permissions, throttling or a bad spec: the controller''s log names the resource.'
+- name: missing condition telemetry with the defaults is the deadman, not "nothing is terminal"
+  interval: 1m
+  input_series:
+  - series: 'controller_runtime_reconcile_errors_total{k8s_cluster_name="a",namespace="ack-system",controller="bucket"}'
+    values: '0x90'
+  - series: 'ack_resource_condition{k8s_cluster_name="a",customresource_group="s3.services.k8s.aws",customresource_kind="Bucket",customresource_version="v1alpha1",namespace="team-a",name="example-terminal",type="ACK.Terminal"}'
+    values: '1x20'
+  alert_rule_test:
+  - eval_time: 80m
+    groupname: platform-alerts.ack
+    alertname: ACKResourceTerminal
+    exp_alerts: []
+  - eval_time: 80m
+    groupname: platform-alerts.ack
+    alertname: ACKResourceConditionsAbsent
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        k8s_cluster_name: a
+      exp_annotations:
+        summary: kube-state-metrics has not exported ACK resource conditions for 30m on cluster a
+        description: ack_resource_condition has not been seen in 30m on cluster a, so ACKResourceTerminal cannot fire even if an object is stuck. Check that `kubeStateMetrics.customResources.ack` is on in observability-emitters with the controllers' API groups listed, and that kube-state-metrics is scraped.

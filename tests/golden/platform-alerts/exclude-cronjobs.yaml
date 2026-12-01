@@ -175,14 +175,29 @@ spec:
         # mounts the claim (several, for a ReadWriteMany volume) is its own
         # observation of its own mount, and a wrong mount on ANY one node
         # is the failure, so every mount keeps its identity (`group_left`).
+        #
+        # Expanding a claim raises exactly the request this divides by; the
+        # resizer grows the volume and the kubelet the filesystem afterwards,
+        # minutes or (a provider that refuses a second modification) hours
+        # later. A claim carrying a resize condition is therefore skipped
+        # here (`unless`, deduplicated like the request) and reported by
+        # VolumeResizeStuck / VolumeResizeFailed below. `for` rides out the
+        # minutes before the resizer sets `Resizing`.
         - alert: VolumeSmallerThanClaimed
           expr: >-
-            kubelet_volume_stats_capacity_bytes{namespace=~".*"}
-            / on (k8s_cluster_name, namespace, persistentvolumeclaim) group_left()
-            max by (k8s_cluster_name, namespace, persistentvolumeclaim) (
-              kube_persistentvolumeclaim_resource_requests_storage_bytes{namespace=~".*"}
+            (
+              kubelet_volume_stats_capacity_bytes{namespace=~".*"}
+              / on (k8s_cluster_name, namespace, persistentvolumeclaim) group_left()
+              max by (k8s_cluster_name, namespace, persistentvolumeclaim) (
+                kube_persistentvolumeclaim_resource_requests_storage_bytes{namespace=~".*"}
+              )
+              < 0.5
             )
-            < 0.5
+            unless on (k8s_cluster_name, namespace, persistentvolumeclaim)
+            max by (k8s_cluster_name, namespace, persistentvolumeclaim) (
+              kube_persistentvolumeclaim_status_condition{namespace=~".*", condition=~"Resizing|FileSystemResizePending|ControllerResizeError|NodeResizeError", status="true"} == 1
+            )
+          for: 5m
           labels:
             severity: critical
           annotations:
@@ -192,3 +207,54 @@ spec:
               volume is probably not mounted at all and the pod is writing to the
               node's root filesystem. Data written since it started is not on the
               volume.
+        # An expansion that does not complete: the provider still growing
+        # the volume (`Resizing`), or the kubelet not growing the filesystem
+        # of a volume it mounts (`FileSystemResizePending`), for `stuckFor`.
+        # A filesystem resize waits for a pod to mount the volume, so it
+        # counts only while a kubelet reports the mount.
+        - alert: VolumeResizeStuck
+          expr: >-
+            max by (k8s_cluster_name, namespace, persistentvolumeclaim, condition) (
+              kube_persistentvolumeclaim_status_condition{namespace=~".*", condition="Resizing", status="true"} == 1
+            )
+            or
+            (
+              max by (k8s_cluster_name, namespace, persistentvolumeclaim, condition) (
+                kube_persistentvolumeclaim_status_condition{namespace=~".*", condition="FileSystemResizePending", status="true"} == 1
+              )
+              and on (k8s_cluster_name, namespace, persistentvolumeclaim)
+              kubelet_volume_stats_capacity_bytes{namespace=~".*"}
+            )
+          for: 1h
+          labels:
+            severity: warning
+          annotations:
+            summary: "PVC {{ $labels.namespace }}/{{ $labels.persistentvolumeclaim }} has been {{ $labels.condition }} for 1h"
+            description: >-
+              The claim's expansion has not completed within 1h.
+              Resizing is the storage provider growing the volume,
+              FileSystemResizePending the kubelet growing the filesystem of a
+              mounted volume. Read the claim's events (`kubectl -n
+              {{ $labels.namespace }} describe pvc {{ $labels.persistentvolumeclaim }}`);
+              a provider can refuse a second modification for hours (EBS
+              allows one per volume in six hours).
+        # An expansion that failed: the resize error conditions Kubernetes
+        # sets since 1.31 (RecoverVolumeExpansionFailure). The volume keeps
+        # its old size and works; it is not the unmounted volume
+        # VolumeSmallerThanClaimed is for.
+        - alert: VolumeResizeFailed
+          expr: >-
+            max by (k8s_cluster_name, namespace, persistentvolumeclaim, condition) (
+              kube_persistentvolumeclaim_status_condition{namespace=~".*", condition=~"ControllerResizeError|NodeResizeError", status="true"} == 1
+            )
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: "PVC {{ $labels.namespace }}/{{ $labels.persistentvolumeclaim }} cannot be expanded ({{ $labels.condition }})"
+            description: >-
+              The claim carries {{ $labels.condition }}, so its expansion
+              failed and the volume keeps its old size. Read the condition's
+              message and the claim's events (`kubectl -n {{ $labels.namespace }}
+              describe pvc {{ $labels.persistentvolumeclaim }}`); fix the
+              cause, or lower the request back to a size the provider accepts.

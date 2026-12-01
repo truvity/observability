@@ -1,0 +1,252 @@
+# CertificateExpiringSoon / CertificateExpiryCritical on certificates of any
+# duration (#532). A fixed 14d/3d remaining lifetime paged for the whole life
+# of a healthy certificate whose `duration` is at or below it. The
+# thresholds are now capped by the certificate's own renewal window (expiry
+# minus cert-manager's renewal time): a certificate whose renewal is not yet
+# due never alerts, one whose renewal is overdue does, whatever its
+# duration. vmalert-tool starts at 946684800, so the timestamps are absolute
+# (the issue's reproducer wrote them relative to 0, already expired).
+rule_files:
+- rules.yaml
+evaluation_interval: 1m
+tests:
+- name: '#532 reproducer, corrected timestamps: a healthy 48h certificate, renewal due in 32h, does not page'
+  interval: 1m
+  input_series:
+  - series: certmanager_certificate_expiration_timestamp_seconds{k8s_cluster_name="repro",job="cert-manager",namespace="cert-manager",exported_namespace="team-a",name="internal-mtls",issuer_kind="Issuer",issuer_name="selfsigned"}
+    values: 946857600x60
+  - series: certmanager_certificate_renewal_timestamp_seconds{k8s_cluster_name="repro",job="cert-manager",namespace="cert-manager",exported_namespace="team-a",name="internal-mtls",issuer_kind="Issuer",issuer_name="selfsigned"}
+    values: 946800000x60
+  - series: certmanager_certificate_ready_status{k8s_cluster_name="repro",job="cert-manager",namespace="cert-manager",exported_namespace="team-a",name="internal-mtls",issuer_kind="Issuer",issuer_name="selfsigned", condition="True"}
+    values: 1x60
+  alert_rule_test:
+  - eval_time: 30m
+    groupname: platform-alerts.certificates
+    alertname: CertificateExpiringSoon
+    exp_alerts: []
+  - eval_time: 30m
+    groupname: platform-alerts.certificates
+    alertname: CertificateExpiryCritical
+    exp_alerts: []
+- name: '#532 reproducer, corrected timestamps: a healthy 168h certificate, renewal due in 112h, does not warn'
+  interval: 1m
+  input_series:
+  - series: certmanager_certificate_expiration_timestamp_seconds{k8s_cluster_name="repro",job="cert-manager",namespace="cert-manager",exported_namespace="team-a",name="webhook-serving",issuer_kind="Issuer",issuer_name="selfsigned"}
+    values: 947289600x60
+  - series: certmanager_certificate_renewal_timestamp_seconds{k8s_cluster_name="repro",job="cert-manager",namespace="cert-manager",exported_namespace="team-a",name="webhook-serving",issuer_kind="Issuer",issuer_name="selfsigned"}
+    values: 947088000x60
+  alert_rule_test:
+  - eval_time: 30m
+    groupname: platform-alerts.certificates
+    alertname: CertificateExpiringSoon
+    exp_alerts: []
+  - eval_time: 30m
+    groupname: platform-alerts.certificates
+    alertname: CertificateExpiryCritical
+    exp_alerts: []
+- name: healthy 1h and 90d certificates whose renewal is not due do not alert
+  interval: 1m
+  input_series:
+  - series: certmanager_certificate_expiration_timestamp_seconds{k8s_cluster_name="repro",job="cert-manager",namespace="cert-manager",exported_namespace="team-a",name="one-hour",issuer_kind="Issuer",issuer_name="selfsigned"}
+    values: 946688400x60
+  - series: certmanager_certificate_renewal_timestamp_seconds{k8s_cluster_name="repro",job="cert-manager",namespace="cert-manager",exported_namespace="team-a",name="one-hour",issuer_kind="Issuer",issuer_name="selfsigned"}
+    values: 946687200x60
+  - series: certmanager_certificate_ready_status{k8s_cluster_name="repro",job="cert-manager",namespace="cert-manager",exported_namespace="team-a",name="one-hour",issuer_kind="Issuer",issuer_name="selfsigned", condition="True"}
+    values: 1x60
+  - series: certmanager_certificate_expiration_timestamp_seconds{k8s_cluster_name="repro",job="cert-manager",namespace="cert-manager",exported_namespace="team-a",name="acme",issuer_kind="Issuer",issuer_name="selfsigned"}
+    values: 954460800x60
+  - series: certmanager_certificate_renewal_timestamp_seconds{k8s_cluster_name="repro",job="cert-manager",namespace="cert-manager",exported_namespace="team-a",name="acme",issuer_kind="Issuer",issuer_name="selfsigned"}
+    values: 951868800x60
+  - series: certmanager_certificate_ready_status{k8s_cluster_name="repro",job="cert-manager",namespace="cert-manager",exported_namespace="team-a",name="acme",issuer_kind="Issuer",issuer_name="selfsigned", condition="True"}
+    values: 1x60
+  alert_rule_test:
+  - eval_time: 10m
+    groupname: platform-alerts.certificates
+    alertname: CertificateExpiringSoon
+    exp_alerts: []
+  - eval_time: 10m
+    groupname: platform-alerts.certificates
+    alertname: CertificateExpiryCritical
+    exp_alerts: []
+- name: a 48h certificate 12h past its renewal time warns, and does not page yet
+  interval: 1m
+  input_series:
+  - series: certmanager_certificate_expiration_timestamp_seconds{k8s_cluster_name="repro",job="cert-manager",namespace="cert-manager",exported_namespace="team-a",name="internal-mtls",issuer_kind="Issuer",issuer_name="selfsigned"}
+    values: 946699200x60
+  - series: certmanager_certificate_renewal_timestamp_seconds{k8s_cluster_name="repro",job="cert-manager",namespace="cert-manager",exported_namespace="team-a",name="internal-mtls",issuer_kind="Issuer",issuer_name="selfsigned"}
+    values: 946641600x60
+  - series: certmanager_certificate_ready_status{k8s_cluster_name="repro",job="cert-manager",namespace="cert-manager",exported_namespace="team-a",name="internal-mtls",issuer_kind="Issuer",issuer_name="selfsigned", condition="True"}
+    values: 1x60
+  alert_rule_test:
+  - eval_time: 10m
+    groupname: platform-alerts.certificates
+    alertname: CertificateExpiringSoon
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        k8s_cluster_name: repro
+        exported_namespace: team-a
+        name: internal-mtls
+        alert_family: CertificateExpiry
+        alert_resource: team-a/internal-mtls
+      exp_annotations:
+        summary: 'Certificate team-a/internal-mtls is overdue for renewal and expires in 3h 50m 0s'
+        description: "Less than 50% of its renewal window, and less than 14 days, are left before this certificate expires, so cert-manager has been failing to renew it for a while: check the Certificate's conditions, its latest CertificateRequest and its issuer."
+  - eval_time: 10m
+    groupname: platform-alerts.certificates
+    alertname: CertificateExpiryCritical
+    exp_alerts: []
+- name: a 48h certificate about to expire without renewal pages, with duplicate reporters collapsed
+  interval: 1m
+  input_series:
+  - series: certmanager_certificate_expiration_timestamp_seconds{k8s_cluster_name="repro",job="cert-manager",namespace="cert-manager",exported_namespace="team-a",name="internal-mtls",issuer_kind="Issuer",issuer_name="selfsigned",instance="one"}
+    values: 946688400x60
+  - series: certmanager_certificate_renewal_timestamp_seconds{k8s_cluster_name="repro",job="cert-manager",namespace="cert-manager",exported_namespace="team-a",name="internal-mtls",issuer_kind="Issuer",issuer_name="selfsigned",instance="one"}
+    values: 946630800x60
+  - series: certmanager_certificate_ready_status{k8s_cluster_name="repro",job="cert-manager",namespace="cert-manager",exported_namespace="team-a",name="internal-mtls",issuer_kind="Issuer",issuer_name="selfsigned",instance="one", condition="True"}
+    values: 1x60
+  - series: certmanager_certificate_expiration_timestamp_seconds{k8s_cluster_name="repro",job="cert-manager",namespace="cert-manager",exported_namespace="team-a",name="internal-mtls",issuer_kind="Issuer",issuer_name="selfsigned",instance="two"}
+    values: 946688400x60
+  - series: certmanager_certificate_renewal_timestamp_seconds{k8s_cluster_name="repro",job="cert-manager",namespace="cert-manager",exported_namespace="team-a",name="internal-mtls",issuer_kind="Issuer",issuer_name="selfsigned",instance="two"}
+    values: 946630800x60
+  - series: certmanager_certificate_ready_status{k8s_cluster_name="repro",job="cert-manager",namespace="cert-manager",exported_namespace="team-a",name="internal-mtls",issuer_kind="Issuer",issuer_name="selfsigned",instance="two", condition="True"}
+    values: 1x60
+  alert_rule_test:
+  - eval_time: 10m
+    groupname: platform-alerts.certificates
+    alertname: CertificateExpiryCritical
+    exp_alerts:
+    - exp_labels:
+        severity: critical
+        k8s_cluster_name: repro
+        exported_namespace: team-a
+        name: internal-mtls
+        alert_family: CertificateExpiry
+        alert_resource: team-a/internal-mtls
+      exp_annotations:
+        summary: 'Certificate team-a/internal-mtls expires in 50m 0s without having been renewed'
+        description: "Less than 10% of its renewal window, and less than 3 days, are left before this certificate expires (or it has expired). Whatever serves it will start failing TLS handshakes."
+  - eval_time: 10m
+    groupname: platform-alerts.certificates
+    alertname: CertificateExpiringSoon
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        k8s_cluster_name: repro
+        exported_namespace: team-a
+        name: internal-mtls
+        alert_family: CertificateExpiry
+        alert_resource: team-a/internal-mtls
+      exp_annotations:
+        summary: 'Certificate team-a/internal-mtls is overdue for renewal and expires in 50m 0s'
+        description: "Less than 50% of its renewal window, and less than 14 days, are left before this certificate expires, so cert-manager has been failing to renew it for a while: check the Certificate's conditions, its latest CertificateRequest and its issuer."
+- name: a 90d ACME certificate keeps the 14d / 3d thresholds
+  interval: 1m
+  input_series:
+  - series: certmanager_certificate_expiration_timestamp_seconds{k8s_cluster_name="repro",job="cert-manager",namespace="cert-manager",exported_namespace="team-a",name="acme-warn",issuer_kind="Issuer",issuer_name="selfsigned"}
+    values: 947548800x60
+  - series: certmanager_certificate_renewal_timestamp_seconds{k8s_cluster_name="repro",job="cert-manager",namespace="cert-manager",exported_namespace="team-a",name="acme-warn",issuer_kind="Issuer",issuer_name="selfsigned"}
+    values: 944956800x60
+  - series: certmanager_certificate_ready_status{k8s_cluster_name="repro",job="cert-manager",namespace="cert-manager",exported_namespace="team-a",name="acme-warn",issuer_kind="Issuer",issuer_name="selfsigned", condition="True"}
+    values: 1x60
+  - series: certmanager_certificate_expiration_timestamp_seconds{k8s_cluster_name="repro",job="cert-manager",namespace="cert-manager",exported_namespace="team-a",name="acme-crit",issuer_kind="Issuer",issuer_name="selfsigned"}
+    values: 946857600x60
+  - series: certmanager_certificate_renewal_timestamp_seconds{k8s_cluster_name="repro",job="cert-manager",namespace="cert-manager",exported_namespace="team-a",name="acme-crit",issuer_kind="Issuer",issuer_name="selfsigned"}
+    values: 944265600x60
+  - series: certmanager_certificate_ready_status{k8s_cluster_name="repro",job="cert-manager",namespace="cert-manager",exported_namespace="team-a",name="acme-crit",issuer_kind="Issuer",issuer_name="selfsigned", condition="True"}
+    values: 1x60
+  alert_rule_test:
+  - eval_time: 10m
+    groupname: platform-alerts.certificates
+    alertname: CertificateExpiringSoon
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        k8s_cluster_name: repro
+        exported_namespace: team-a
+        name: acme-warn
+        alert_family: CertificateExpiry
+        alert_resource: team-a/acme-warn
+      exp_annotations:
+        summary: 'Certificate team-a/acme-warn is overdue for renewal and expires in 9d 23h 50m 0s'
+        description: "Less than 50% of its renewal window, and less than 14 days, are left before this certificate expires, so cert-manager has been failing to renew it for a while: check the Certificate's conditions, its latest CertificateRequest and its issuer."
+    - exp_labels:
+        severity: warning
+        k8s_cluster_name: repro
+        exported_namespace: team-a
+        name: acme-crit
+        alert_family: CertificateExpiry
+        alert_resource: team-a/acme-crit
+      exp_annotations:
+        summary: 'Certificate team-a/acme-crit is overdue for renewal and expires in 1d 23h 50m 0s'
+        description: "Less than 50% of its renewal window, and less than 14 days, are left before this certificate expires, so cert-manager has been failing to renew it for a while: check the Certificate's conditions, its latest CertificateRequest and its issuer."
+  - eval_time: 10m
+    groupname: platform-alerts.certificates
+    alertname: CertificateExpiryCritical
+    exp_alerts:
+    - exp_labels:
+        severity: critical
+        k8s_cluster_name: repro
+        exported_namespace: team-a
+        name: acme-crit
+        alert_family: CertificateExpiry
+        alert_resource: team-a/acme-crit
+      exp_annotations:
+        summary: 'Certificate team-a/acme-crit expires in 1d 23h 50m 0s without having been renewed'
+        description: "Less than 10% of its renewal window, and less than 3 days, are left before this certificate expires (or it has expired). Whatever serves it will start failing TLS handshakes."
+- name: without a renewal series the fixed 14d / 3d thresholds apply as before
+  interval: 1m
+  input_series:
+  - series: certmanager_certificate_expiration_timestamp_seconds{k8s_cluster_name="repro",job="cert-manager",namespace="cert-manager",exported_namespace="team-a",name="no-renewal",issuer_kind="Issuer",issuer_name="selfsigned"}
+    values: 947548800x60
+  - series: certmanager_certificate_ready_status{k8s_cluster_name="repro",job="cert-manager",namespace="cert-manager",exported_namespace="team-a",name="no-renewal",issuer_kind="Issuer",issuer_name="selfsigned", condition="True"}
+    values: 1x60
+  alert_rule_test:
+  - eval_time: 10m
+    groupname: platform-alerts.certificates
+    alertname: CertificateExpiringSoon
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        k8s_cluster_name: repro
+        exported_namespace: team-a
+        name: no-renewal
+        alert_family: CertificateExpiry
+        alert_resource: team-a/no-renewal
+      exp_annotations:
+        summary: 'Certificate team-a/no-renewal is overdue for renewal and expires in 9d 23h 50m 0s'
+        description: "Less than 50% of its renewal window, and less than 14 days, are left before this certificate expires, so cert-manager has been failing to renew it for a while: check the Certificate's conditions, its latest CertificateRequest and its issuer."
+  - eval_time: 10m
+    groupname: platform-alerts.certificates
+    alertname: CertificateExpiryCritical
+    exp_alerts: []
+- name: a Certificate never issued (expiration 0) is NotReady's, not an expiry
+  interval: 1m
+  input_series:
+  - series: certmanager_certificate_expiration_timestamp_seconds{k8s_cluster_name="repro",job="cert-manager",namespace="cert-manager",exported_namespace="team-a",name="new"}
+    values: 0x60
+  - series: certmanager_certificate_renewal_timestamp_seconds{k8s_cluster_name="repro",job="cert-manager",namespace="cert-manager",exported_namespace="team-a",name="new"}
+    values: 0x60
+  - series: certmanager_certificate_ready_status{k8s_cluster_name="repro",job="cert-manager",namespace="cert-manager",exported_namespace="team-a",name="new",condition="True"}
+    values: 0x60
+  alert_rule_test:
+  - eval_time: 30m
+    groupname: platform-alerts.certificates
+    alertname: CertificateExpiringSoon
+    exp_alerts: []
+  - eval_time: 30m
+    groupname: platform-alerts.certificates
+    alertname: CertificateExpiryCritical
+    exp_alerts: []
+  - eval_time: 30m
+    groupname: platform-alerts.certificates
+    alertname: CertificateNotReady
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        k8s_cluster_name: repro
+        exported_namespace: team-a
+        name: new
+      exp_annotations:
+        summary: Certificate team-a/new has not been Ready for 15m
+        description: The Certificate's Ready condition is not True. `kubectl describe certificate` and its CertificateRequest name the reason.

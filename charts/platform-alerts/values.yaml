@@ -229,6 +229,29 @@ groups:
     # overhead can never reach it and a wrong mount always does.
     minCapacityRatio: 0.5
     severity: critical
+    # -- How long the mount must stay that small. Covers the minutes
+    # between raising a claim's request and the resizer setting its
+    # `Resizing` condition, and the kubelet's next volume-stats refresh
+    # after an expansion.
+    for: 5m
+    # A claim that is being expanded is not judged by
+    # VolumeSmallerThanClaimed: its request already says the new size while
+    # the volume and the filesystem still have the old one. Claims carrying
+    # one of kube-state-metrics' resize conditions
+    # (`kube_persistentvolumeclaim_status_condition`, the
+    # `persistentvolumeclaims` collector: Resizing, FileSystemResizePending,
+    # ControllerResizeError, NodeResizeError) are skipped there and
+    # reported here instead.
+    resize:
+      enabled: true
+      # -- VolumeResizeStuck: `Resizing`, or `FileSystemResizePending` on a
+      # claim a kubelet mounts, for this long. A filesystem resize that
+      # waits for a pod to mount the volume is not stuck.
+      stuckFor: 1h
+      # -- VolumeResizeFailed: `ControllerResizeError` or `NodeResizeError`
+      # (Kubernetes 1.31+) for this long.
+      failedFor: 15m
+      severity: warning
 
   # Store limits.
   #
@@ -689,6 +712,13 @@ groups:
     warningSeverity: warning
     # -- How long an exporter must stay down before NATSBrokerDown fires.
     brokerDownFor: 5m
+    # -- How far back a broker's `up` series counts as an expected broker.
+    # A broker pod that is Pending has no IP and so no scrape target: its
+    # `up` stops instead of turning 0. A broker that reported within this
+    # lookback and no longer does is down. Where kube-state-metrics reports
+    # pods in `memory.namespace`, a broker whose pod is gone (a scale-down)
+    # stops counting at once; without it, after this lookback.
+    brokerLookback: 1h
     # -- How long a broker must see too few routes. Covers a rolling
     # restart of a peer.
     routesFor: 10m
@@ -737,7 +767,8 @@ groups:
       for: 15m
     memory:
       # -- Where the brokers run and what their container is called, to
-      # select cadvisor and kube-state-metrics series.
+      # select cadvisor and kube-state-metrics series. `namespace` also
+      # selects the brokers' `kube_pod_info` for NATSBrokerDown.
       namespace: nats
       container: nats
       # -- Fraction of the container's memory limit.
@@ -881,26 +912,37 @@ groups:
     reconcileErrors:
       window: 15m
       for: 15m
+    # ACKTerminalReconcileErrors, over controller-runtime's
+    # `controller_runtime_terminal_reconcile_errors_total`. Off by default:
+    # an ACK controller never moves that counter. The ACK runtime returns
+    # nil to controller-runtime for a resource that ends in ACK.Terminal
+    # (HandleReconcileError), so controller-runtime counts the reconcile as
+    # a success, and ACK's own TerminalError does not wrap
+    # controller-runtime's. `terminalCondition` below is the terminal
+    # coverage. Only for a controller known to return controller-runtime
+    # terminal errors.
     terminalErrors:
+      enabled: false
       # -- A terminal error is counted once, when found, so the alert lasts
       # `window` after it and then resolves: "no new terminal error within
-      # the window", not "the resource recovered". `terminalCondition`
-      # below is the per-object state.
+      # the window", not "the resource recovered".
       window: 1h
       for: 1m
     # ACKResourceTerminal: one alert per ACK object (kind, namespace, name)
     # that carries the condition `ACK.Terminal=True`, for as long as it does,
-    # plus its deadman ACKResourceConditionsAbsent.
+    # plus its deadman ACKResourceConditionsAbsent. The group's terminal
+    # coverage: no controller metric says an object is terminal.
     #
-    # Off by default. Reads
+    # On with the group. Reads
     #   ack_resource_condition{customresource_group, customresource_kind,
     #                          namespace, name, type}
     # from kube-state-metrics' `customResourceState`, produced by
     # charts/observability-emitters' `kubeStateMetrics.customResources.ack`
-    # (list the controllers' API groups there). Turn both on together: this
-    # rule without the producer only fires its deadman.
+    # (list the controllers' API groups there). Without the producer only
+    # the deadman fires: turn the producer on, or set `enabled: false` here
+    # and accept that a terminal object is not alerted on.
     terminalCondition:
-      enabled: false
+      enabled: true
       # -- A regular expression over the OBJECTS' namespaces (not the
       # controllers'). Empty: every namespace.
       namespace: ""
@@ -1148,14 +1190,31 @@ groups:
   #
   # Off by default. Reads, from cert-manager's controller metrics:
   #   certmanager_certificate_expiration_timestamp_seconds{name, exported_namespace}
+  #   certmanager_certificate_renewal_timestamp_seconds{name, exported_namespace}
   #   certmanager_certificate_ready_status{name, exported_namespace, condition}
+  #
+  # The expiry alerts fire when the time left before expiry drops under a
+  # threshold that is the SMALLER of a fixed number of days and a fraction
+  # of the certificate's renewal window (expiry minus the time cert-manager
+  # renews it, `renewBefore`). A certificate whose renewal is not yet due
+  # never alerts, whatever its duration: a 48h certificate renewed at 2/3
+  # of its life is never 3 days from expiry and never late. For a 90-day
+  # ACME certificate (window 30d) the thresholds are the fixed 14d / 3d.
+  # A Certificate without a renewal series falls back to the fixed days.
   certificates:
     enabled: false
     # -- A regular expression over the Certificate's namespace
     # (`exported_namespace`). Empty inherits the top-level `namespaceSelector`.
     namespaceSelector: ""
+    # -- CertificateExpiringSoon: at most this many days left...
     warningDays: 14
+    # -- ...and less than this fraction of the renewal window left, i.e.
+    # renewal overdue by more than half the window.
+    warningRenewalRatio: 0.5
+    # -- CertificateExpiryCritical: at most this many days left...
     criticalDays: 3
+    # -- ...and less than this fraction of the renewal window left.
+    criticalRenewalRatio: 0.1
     notReadyFor: 15m
     warningSeverity: warning
     criticalSeverity: critical

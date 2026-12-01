@@ -1,6 +1,5 @@
-# The ack group with the opt-in per-object terminal-condition alert on, at
-# its own defaults: ACKResourceTerminal and its deadman render, and the
-# counter alert's text points at it.
+# The ack group's terminal-condition alert (on by default since #524) with
+# every key off its default: ACKResourceTerminal and its deadman read them.
 groups:
   backups:
     enabled: false
@@ -14,4 +13,8 @@ groups:
     enabled: true
     terminalCondition:
       enabled: true
+      namespace: team-.*
+      for: 30m
+      severity: critical
+      absentFor: 1h
 runbookBaseUrl: https://runbooks.example.com/
