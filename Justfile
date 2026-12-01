@@ -53,6 +53,10 @@ lint:
     # workflow does not build (.goreleaser.yaml's kos:) renders, installs
     # and pulls nothing — see hack/check-image-refs.py's own header.
     python3 hack/check-image-refs.py
+    # The backup proof scripts are one-off Docker proofs that CI never runs,
+    # so their generated values must still render here, or drift goes
+    # unnoticed (notifications.slack.webhookSecret did). See the script.
+    python3 hack/check-backup-proof-values.py
 
 # Golden renders, the Go library's own tests, then the behavioural rule
 # tests (`rules-test` below).

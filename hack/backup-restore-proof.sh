@@ -108,7 +108,8 @@ global:
 notifications:
   externalUrl: https://grafana.example
   slack:
-    webhookSecret: {name: example-slack-webhook, key: url}
+    workspaces:
+      - {name: example, appTokenSecret: {name: example-slack-bot, key: token}}
   severities:
     critical: {receiver: slack, channel: "#alerts-critical"}
     warning: {receiver: slack, channel: "#alerts"}
