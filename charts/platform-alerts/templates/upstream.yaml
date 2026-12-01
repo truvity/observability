@@ -9,9 +9,24 @@ switched off, trimmed (`exclude`) or patched (`override`) on its own and one
 rejected group cannot take the others down. Group names, rule names and
 expressions are upstream's, byte for byte, apart from the two install
 values the sync job also substituted: the cluster label (`clusterLabel`) and
-the Alertmanager namespace. Nothing else is added to a rule — not
-`commonLabels`, not `runbookBaseUrl` — so an alert keeps the identity it had
-when the sync job applied it.
+the Alertmanager namespace. Two additions, both labels the Alertmanager
+needs and upstream does not set, and nothing else — not `commonLabels`, not
+`runbookBaseUrl`:
+
+- `namespaceLabel` (default `k8s_namespace_name`) on every alert, as a
+  vmalert template that keeps the value the result carries and fills it
+  from `namespace` only where the rule aggregated it away
+  (`KubePodNotReady` aggregates `by (namespace, pod, ...)`), so routes,
+  grouping and links see the namespace (#522). A rule whose `override`
+  sets the label keeps its own.
+- `workloadIdentity` (default on): the workload alerts in `$workload` below
+  carry the incident identity platform-alerts' own restart and workload
+  rules carry (`platform-alerts.workloadResource`), so the Deployment's
+  critical holds them back (#523). Their expression is wrapped, never
+  rewritten: a pod rule gains its pod's owner through an `or on (...)` join
+  that keeps every series it had; a Deployment rule gains `workload_kind`
+  and `workload` from `deployment`. An `override` that sets `alert_family`
+  itself is left alone.
 
 `observability.truvity.io/rule-type` is decided per object from what is left
 after `exclude`: `recording` when every remaining rule is a recording, else
@@ -27,11 +42,15 @@ after `exclude`: `recording` when every remaining rule is a recording, else
 {{- $known := dict -}}
 {{- range $pin.groups }}{{- $_ := set $known .name true }}{{- end -}}
 {{- range $key, $_ := $u -}}
-{{- if and (ne $key "enabled") (ne $key "alertmanagerNamespace") (not (hasKey $known $key)) -}}
+{{- if and (ne $key "enabled") (ne $key "alertmanagerNamespace") (ne $key "workloadIdentity") (not (hasKey $known $key)) -}}
 {{- fail (printf "platform-alerts: groups.upstream.%s is not a vendored upstream group. The vendored groups are listed in upstream/PIN.yaml (the keys of values.yaml `groups.upstream`)." $key) -}}
 {{- end -}}
 {{- end -}}
 {{- $names := dict -}}
+{{- $c := printf "%s, " .Values.clusterLabel -}}
+{{- $nl := .Values.namespaceLabel -}}
+{{- /* group -> rule -> the object the rule names: `pod`, or the label of a Deployment. */ -}}
+{{- $workload := dict "kubernetes-apps" (dict "KubePodCrashLooping" "pod" "KubePodNotReady" "pod" "KubeDeploymentReplicasMismatch" "deployment" "KubeDeploymentRolloutStuck" "deployment") -}}
 {{- range $pin.groups }}
 {{- $cfg := get $u .name -}}
 {{- if and (ne .name "vmsingle") (get $cfg "churnFactor24h") -}}
@@ -63,6 +82,23 @@ after `exclude`: `recording` when every remaining rule is a recording, else
 {{- fail "platform-alerts: groups.upstream.vmsingle.churnFactor24h: the vendored TooHighChurnRate24h expression no longer ends in `* <factor>)`; update the template with the vendored rule." -}}
 {{- end -}}
 {{- $r = mergeOverwrite (deepCopy $r) (dict "expr" (regexReplaceAll "\\* [0-9.]+\\)$" $r.expr (printf "* %v)" (get $cfg "churnFactor24h")))) -}}
+{{- end -}}
+{{- if $r.alert -}}
+{{- $labels := deepCopy (default (dict) $r.labels) -}}
+{{- $wk := get (get $workload $g.name | default dict) $name -}}
+{{- if and $wk (ne (toString $u.workloadIdentity) "false") (not (hasKey $labels "alert_family")) -}}
+{{- if eq $wk "pod" -}}
+{{- $r = mergeOverwrite (deepCopy $r) (dict "expr" (include "platform-alerts.withPodWorkload" (dict "c" $c "expr" $r.expr))) -}}
+{{- else -}}
+{{- $r = mergeOverwrite (deepCopy $r) (dict "expr" (include "platform-alerts.withWorkload" (dict "expr" $r.expr "kind" "Deployment" "label" $wk))) -}}
+{{- end -}}
+{{- $_ := set $labels "alert_family" "WorkloadUnhealthy" -}}
+{{- $_ := set $labels "alert_resource" (include "platform-alerts.workloadResource" $) -}}
+{{- end -}}
+{{- if and $nl (not (hasKey $labels $nl)) -}}
+{{- $_ := set $labels $nl (printf "{{ if $labels.%s }}{{ $labels.%s }}{{ else }}{{ $labels.namespace }}{{ end }}" $nl $nl) -}}
+{{- end -}}
+{{- $_ := set $r "labels" $labels -}}
 {{- end -}}
 {{- $kept = append $kept $r -}}
 {{- end -}}

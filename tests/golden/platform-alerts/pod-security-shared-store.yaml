@@ -42,6 +42,7 @@ spec:
             | stats by (k8s_cluster_name, namespace, owner_kind, owner_name, owner) count() as rejections
           for: 0s
           labels:
+            k8s_namespace_name: '{{ $labels.namespace }}'
             severity: warning
             team: platform
           annotations:

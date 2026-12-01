@@ -1,0 +1,138 @@
+# #523: one crash-looping single-replica Deployment produced six alerts with
+# six names and no shared identity, so nothing could pair or group them.
+rule_files:
+- rules.yaml
+evaluation_interval: 1m
+tests:
+# The issue's reproducer, corrected: every alert about team-a/web names
+# the same alert_resource, team-a/Deployment/web, and the critical carries
+# the same family, so the same-incident inhibit rule holds back the five
+# warnings. The pod's owner is resolved through its ReplicaSet; two
+# kube-state-metrics replicas report each owner series.
+- name: '#523 reproducer, corrected: the alerts of one crash-looping Deployment share one identity'
+  interval: 1m
+  input_series:
+  - series: kube_pod_owner{k8s_cluster_name="repro",k8s_namespace_name="team-a",job="kube-state-metrics",instance="ksm-a",namespace="team-a",pod="web-7f4d8c4c6f-wmq64",owner_kind="ReplicaSet",owner_name="web-7f4d8c4c6f",owner_is_controller="true"}
+    values: 1x30
+  - series: kube_pod_owner{k8s_cluster_name="repro",k8s_namespace_name="team-a",job="kube-state-metrics",instance="ksm-b",namespace="team-a",pod="web-7f4d8c4c6f-wmq64",owner_kind="ReplicaSet",owner_name="web-7f4d8c4c6f",owner_is_controller="true"}
+    values: 1x30
+  - series: kube_replicaset_owner{k8s_cluster_name="repro",k8s_namespace_name="team-a",job="kube-state-metrics",instance="ksm-a",namespace="team-a",replicaset="web-7f4d8c4c6f",owner_kind="Deployment",owner_name="web",owner_is_controller="true"}
+    values: 1x30
+  - series: kube_replicaset_owner{k8s_cluster_name="repro",k8s_namespace_name="team-a",job="kube-state-metrics",instance="ksm-b",namespace="team-a",replicaset="web-7f4d8c4c6f",owner_kind="Deployment",owner_name="web",owner_is_controller="true"}
+    values: 1x30
+  - series: kube_pod_container_status_restarts_total{k8s_cluster_name="repro",k8s_namespace_name="team-a",job="kube-state-metrics",instance="ksm-a",namespace="team-a",pod="web-7f4d8c4c6f-wmq64",container="web"}
+    values: 0+1x30
+  - series: kube_pod_container_status_waiting_reason{k8s_cluster_name="repro",k8s_namespace_name="team-a",job="kube-state-metrics",instance="ksm-a",namespace="team-a",pod="web-7f4d8c4c6f-wmq64",container="web",reason="CrashLoopBackOff"}
+    values: 1x30
+  - series: kube_pod_status_phase{k8s_cluster_name="repro",k8s_namespace_name="team-a",job="kube-state-metrics",instance="ksm-a",namespace="team-a",pod="web-7f4d8c4c6f-wmq64",phase="Running"}
+    values: 1x30
+  - series: kube_pod_status_ready{k8s_cluster_name="repro",k8s_namespace_name="team-a",job="kube-state-metrics",instance="ksm-a",namespace="team-a",pod="web-7f4d8c4c6f-wmq64",condition="true"}
+    values: 0x30
+  - series: kube_deployment_spec_replicas{k8s_cluster_name="repro",k8s_namespace_name="team-a",job="kube-state-metrics",instance="ksm-a",namespace="team-a",deployment="web"}
+    values: 1x30
+  - series: kube_deployment_status_replicas_available{k8s_cluster_name="repro",k8s_namespace_name="team-a",job="kube-state-metrics",instance="ksm-a",namespace="team-a",deployment="web"}
+    values: 0x30
+  - series: kube_deployment_status_replicas_updated{k8s_cluster_name="repro",k8s_namespace_name="team-a",job="kube-state-metrics",instance="ksm-a",namespace="team-a",deployment="web"}
+    values: 1x30
+  alert_rule_test:
+  - eval_time: 25m
+    groupname: platform-alerts.workload-absent
+    alertname: DeploymentNoAvailableReplicas
+    exp_alerts:
+    - exp_labels: {severity: critical, k8s_cluster_name: repro, k8s_namespace_name: team-a, namespace: team-a, deployment: web, workload_kind: Deployment, workload: web, alert_family: WorkloadUnhealthy, alert_resource: team-a/Deployment/web}
+      exp_annotations:
+        summary: Deployment team-a/web has no available replicas for 10m
+        description: "The Deployment wants replicas and none is available: the workload is down. Its pods' events and the ReplicaSet's conditions name why."
+  - eval_time: 25m
+    groupname: platform-alerts.restarts
+    alertname: ContainerRestartingOften
+    exp_alerts:
+    - exp_labels: {severity: warning, k8s_cluster_name: repro, k8s_namespace_name: team-a, namespace: team-a, pod: web-7f4d8c4c6f-wmq64, container: web, workload_kind: Deployment, workload: web, alert_family: WorkloadUnhealthy, alert_resource: team-a/Deployment/web}
+      exp_annotations:
+        summary: Container team-a/web-7f4d8c4c6f-wmq64/web restarted more than 5 times in 1h
+        description: A restart rate this high that is not a crash loop yet (the upstream crash-loop alert needs the container to be waiting in back-off at the moment it evaluates) still means the container cannot stay up.
+  # ContainerRestartingSlowly counts 30m periods with a restart since #531,
+  # so 25 minutes of a crash loop is one period and it does not fire here;
+  # when it does, it carries the same identity (restarts-burst-then-stable).
+  - eval_time: 25m
+    groupname: platform-alerts.restarts
+    alertname: ContainerRestartingSlowly
+    exp_alerts: []
+  - eval_time: 25m
+    groupname: kubernetes-apps
+    alertname: KubePodCrashLooping
+    exp_alerts:
+    - exp_labels: {severity: warning, k8s_cluster_name: repro, k8s_namespace_name: team-a, job: kube-state-metrics, instance: ksm-a, namespace: team-a, pod: web-7f4d8c4c6f-wmq64, container: web, reason: CrashLoopBackOff, workload_kind: Deployment, workload: web, alert_family: WorkloadUnhealthy, alert_resource: team-a/Deployment/web}
+      exp_annotations:
+        summary: Pod is crash looping.
+        description: 'Pod team-a/web-7f4d8c4c6f-wmq64 (web) is in waiting state (reason: "CrashLoopBackOff") on cluster repro.'
+        runbook_url: https://runbooks.prometheus-operator.dev/runbooks/kubernetes/kubepodcrashlooping
+  - eval_time: 25m
+    groupname: kubernetes-apps
+    alertname: KubePodNotReady
+    exp_alerts:
+    - exp_labels: {severity: warning, k8s_cluster_name: repro, k8s_namespace_name: team-a, job: kube-state-metrics, namespace: team-a, pod: web-7f4d8c4c6f-wmq64, workload_kind: Deployment, workload: web, alert_family: WorkloadUnhealthy, alert_resource: team-a/Deployment/web}
+      exp_annotations:
+        summary: Pod has been in a non-ready state for more than 15 minutes.
+        description: Pod team-a/web-7f4d8c4c6f-wmq64 has been in a non-ready state for longer than 15 minutes on cluster repro.
+        runbook_url: https://runbooks.prometheus-operator.dev/runbooks/kubernetes/kubepodnotready
+  - eval_time: 25m
+    groupname: kubernetes-apps
+    alertname: KubeDeploymentReplicasMismatch
+    exp_alerts:
+    - exp_labels: {severity: warning, k8s_cluster_name: repro, k8s_namespace_name: team-a, job: kube-state-metrics, instance: ksm-a, namespace: team-a, deployment: web, workload_kind: Deployment, workload: web, alert_family: WorkloadUnhealthy, alert_resource: team-a/Deployment/web}
+      exp_annotations:
+        summary: Deployment has not matched the expected number of replicas.
+        description: Deployment team-a/web has not matched the expected number of replicas for longer than 15 minutes on cluster repro.
+        runbook_url: https://runbooks.prometheus-operator.dev/runbooks/kubernetes/kubedeploymentreplicasmismatch
+
+# #523 acceptance: a multi-replica Deployment with one crash-looping pod has
+# no critical (DeploymentNoAvailableReplicas stays quiet), so nothing holds
+# its warnings back; they carry ITS identity, never another workload's.
+- name: '#523 acceptance: one bad pod of a three-replica Deployment warns, under its own identity'
+  interval: 1m
+  input_series:
+  - series: kube_pod_owner{k8s_cluster_name="repro",k8s_namespace_name="team-a",job="kube-state-metrics",instance="ksm-a",namespace="team-a",pod="api-5d9c7b-aaaaa",owner_kind="ReplicaSet",owner_name="api-5d9c7b",owner_is_controller="true"}
+    values: 1x30
+  - series: kube_replicaset_owner{k8s_cluster_name="repro",k8s_namespace_name="team-a",job="kube-state-metrics",instance="ksm-a",namespace="team-a",replicaset="api-5d9c7b",owner_kind="Deployment",owner_name="api",owner_is_controller="true"}
+    values: 1x30
+  - series: kube_pod_container_status_restarts_total{k8s_cluster_name="repro",k8s_namespace_name="team-a",job="kube-state-metrics",instance="ksm-a",namespace="team-a",pod="api-5d9c7b-aaaaa",container="api"}
+    values: 0+1x30
+  - series: kube_deployment_spec_replicas{k8s_cluster_name="repro",k8s_namespace_name="team-a",job="kube-state-metrics",instance="ksm-a",namespace="team-a",deployment="api"}
+    values: 3x30
+  - series: kube_deployment_status_replicas_available{k8s_cluster_name="repro",k8s_namespace_name="team-a",job="kube-state-metrics",instance="ksm-a",namespace="team-a",deployment="api"}
+    values: 2x30
+  alert_rule_test:
+  - eval_time: 25m
+    groupname: platform-alerts.workload-absent
+    alertname: DeploymentNoAvailableReplicas
+    exp_alerts: []
+  - eval_time: 25m
+    groupname: platform-alerts.restarts
+    alertname: ContainerRestartingOften
+    exp_alerts:
+    - exp_labels: {severity: warning, k8s_cluster_name: repro, k8s_namespace_name: team-a, namespace: team-a, pod: api-5d9c7b-aaaaa, container: api, workload_kind: Deployment, workload: api, alert_family: WorkloadUnhealthy, alert_resource: team-a/Deployment/api}
+      exp_annotations:
+        summary: Container team-a/api-5d9c7b-aaaaa/api restarted more than 5 times in 1h
+        description: A restart rate this high that is not a crash loop yet (the upstream crash-loop alert needs the container to be waiting in back-off at the moment it evaluates) still means the container cannot stay up.
+
+# A pod whose owner is unknown (kube_pod_owner dropped in an ephemeral
+# namespace, a bare pod) still alerts — the join never removes a series —
+# but carries no alert_resource, so it is never paired: a missing identity
+# never widens inhibition.
+- name: '#523 acceptance: a pod with no owner series still alerts, without a resource identity'
+  interval: 1m
+  input_series:
+  - series: kube_pod_container_status_restarts_total{k8s_cluster_name="repro",k8s_namespace_name="team-a",job="kube-state-metrics",instance="ksm-a",namespace="team-a",pod="debug",container="sh"}
+    values: 0+1x30
+  - series: kube_pod_owner{k8s_cluster_name="repro",k8s_namespace_name="team-a",job="kube-state-metrics",instance="ksm-a",namespace="team-a",pod="debug",owner_kind="<none>",owner_name="<none>",owner_is_controller="<none>"}
+    values: 1x30
+  alert_rule_test:
+  - eval_time: 25m
+    groupname: platform-alerts.restarts
+    alertname: ContainerRestartingOften
+    exp_alerts:
+    - exp_labels: {severity: warning, k8s_cluster_name: repro, k8s_namespace_name: team-a, namespace: team-a, pod: debug, container: sh, alert_family: WorkloadUnhealthy}
+      exp_annotations:
+        summary: Container team-a/debug/sh restarted more than 5 times in 1h
+        description: A restart rate this high that is not a crash loop yet (the upstream crash-loop alert needs the container to be waiting in back-off at the moment it evaluates) still means the container cannot stay up.

@@ -28,6 +28,7 @@ spec:
             max by (k8s_cluster_name, namespace, pod) (runner_watchdog_stuck) == 1
           for: 5m
           labels:
+            k8s_namespace_name: '{{ $labels.namespace }}'
             severity: warning
           annotations:
             summary: "ARC runner {{ $labels.namespace }}/{{ $labels.pod }} has been stuck for 5m"
@@ -50,6 +51,7 @@ spec:
             sum by (k8s_cluster_name, namespace) (increase(runner_watchdog_stuck_detections_total[1h])) > 10
           for: 5m
           labels:
+            k8s_namespace_name: '{{ $labels.namespace }}'
             severity: info
           annotations:
             summary: "More than 10 stuck ARC runners in 1h in {{ $labels.namespace }}"
@@ -71,11 +73,12 @@ spec:
         # and `name` (two organizations can reuse a scale set name).
         - alert: ARCJobsWaiting
           expr: >-
-            max by (k8s_cluster_name, pod, name) (gha_assigned_jobs)
-            - max by (k8s_cluster_name, pod, name) (gha_running_jobs)
+            max by (k8s_cluster_name, exported_namespace, pod, name) (gha_assigned_jobs)
+            - max by (k8s_cluster_name, exported_namespace, pod, name) (gha_running_jobs)
             > 0
           for: 5m
           labels:
+            k8s_namespace_name: '{{ $labels.exported_namespace }}'
             severity: warning
           annotations:
             summary: "{{ $value }} job(s) wait for a runner of scale set {{ $labels.name }} for 5m"
@@ -97,10 +100,10 @@ spec:
         # alerting on a few jobs.
         - alert: ARCJobStartupSlow
           expr: >-
-            histogram_quantile(0.95, sum by (k8s_cluster_name, pod, le) (increase(gha_job_startup_duration_seconds_bucket[30m])))
+            histogram_quantile(0.95, sum by (k8s_cluster_name, k8s_namespace_name, pod, le) (increase(gha_job_startup_duration_seconds_bucket[30m])))
             > 300
             and
-            sum by (k8s_cluster_name, pod) (increase(gha_job_startup_duration_seconds_count[30m])) >= 3
+            sum by (k8s_cluster_name, k8s_namespace_name, pod) (increase(gha_job_startup_duration_seconds_count[30m])) >= 3
           for: 10m
           labels:
             severity: warning

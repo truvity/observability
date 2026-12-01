@@ -36,12 +36,24 @@ are missing). The Alertmanager's same-incident inhibit rule pairs a
 critical with a warning only when both carry the same, non-empty values
 (observability-alerting `notifications.inhibit`; docs/notifications.md,
 "Inhibition"). Like `severity`, they sit on top of `commonLabels`.
+
+An optional `ns` is a vmalert template naming the namespace of the object
+the alert is about (see `platform-alerts.ns`); it is written to
+`namespaceLabel` (default `k8s_namespace_name`), the label the
+Alertmanager routes, groups and links on. A rule that aggregates keeps only
+the labels of its `by (...)`, and a controller's own series carry the
+controller's namespace, so the label is set from the object's namespace
+here rather than trusted from the input. It renders empty, so absent, when
+the object's namespace is unknown; empty `namespaceLabel` leaves it off.
 */}}
 {{- define "platform-alerts.labels" -}}
 {{- $severity := .severity -}}
 {{- $common := deepCopy .root.Values.commonLabels -}}
 {{- if .omit -}}{{- $_ := unset $common .omit -}}{{- end -}}
 {{- $own := dict "severity" $severity -}}
+{{- if and .ns .root.Values.namespaceLabel -}}
+{{- $_ := set $own .root.Values.namespaceLabel .ns -}}
+{{- end -}}
 {{- if .family -}}
 {{- if not .resource -}}{{- fail (printf "platform-alerts: internal: alert family %q has no resource identity" .family) -}}{{- end -}}
 {{- $_ := set $own "alert_family" .family -}}
@@ -291,4 +303,74 @@ in the store.
 {{- $g := dict "alertName" $e.alertName "probe" $e.probe "for" (default "5m" $e.for) "severity" (default "warning" $e.severity) "summary" (default "" $e.summary) "description" (default "" $e.description) "absentFor" (default "15m" $e.absentFor) "absentSeverity" (default "" $e.absentSeverity) -}}
 {{- $_ := set $g "certExpiry" (dict "enabled" (default false $cert.enabled) "alertName" (default (printf "%sCertExpiring" $e.alertName) $cert.alertName) "withinDays" (default 14 $cert.withinDays) "for" (default "1h" $cert.for) "severity" (default "warning" $cert.severity)) -}}
 {{- toJson $g -}}
+{{- end -}}
+
+{{/*
+The vmalert label template that reads the namespace of the object an alert
+is about, for `platform-alerts.labels`' `ns`. Takes (dict "from" <label>):
+the label of the RESULT that holds the namespace — `namespace` for
+kube-state-metrics, the kubelet and every source that reports the object's
+own namespace; `exported_namespace` where the scrape's `namespace` (the
+controller's) displaced it under `honor_labels: false` (cert-manager,
+External Secrets, the ARC listener); `envoy_cluster_name` for an Envoy
+Gateway route cluster (`<kind>route/<namespace>/<name>/rule/<n>`), whose
+namespace is the route's — any other cluster name gives none.
+*/}}
+{{- define "platform-alerts.ns" -}}
+{{- if eq .from "envoy_cluster_name" -}}
+{{ `{{ if match "^[a-z]+route/[^/]+/.+$" $labels.envoy_cluster_name }}{{ reReplaceAll "^[a-z]+route/([^/]+)/.+$" "$1" $labels.envoy_cluster_name }}{{ end }}` }}
+{{- else -}}
+{{ printf "{{ $labels.%s }}" .from }}
+{{- end -}}
+{{- end -}}
+
+{{/*
+The workload incident identity (`alert_family` `WorkloadUnhealthy`): every
+alert about one workload failing — its pods restarting, crash-looping, not
+ready, OOM-killed, or the Deployment with too few or no replicas — names
+the same `alert_resource`, `<namespace>/<workload_kind>/<workload>`, so the
+Alertmanager's same-incident rule lets the critical
+(`DeploymentNoAvailableReplicas`) hold back the warnings of THAT workload
+and no other. The template renders empty, so the alert is never paired,
+when any of the three is missing.
+*/}}
+{{- define "platform-alerts.workloadResource" -}}
+{{ `{{ if and $labels.namespace $labels.workload_kind $labels.workload }}{{ $labels.namespace }}/{{ $labels.workload_kind }}/{{ $labels.workload }}{{ end }}` }}
+{{- end -}}
+
+{{/*
+Pod -> workload, from kube-state-metrics: one series per (cluster,
+namespace, pod) carrying `workload_kind` and `workload`, the pod's
+controlling owner with a ReplicaSet resolved to ITS owner (a Deployment).
+`kube_pod_owner` and `kube_replicaset_owner` are reduced per object first
+(two kube-state-metrics replicas report each under their own `instance`)
+and `topk by (...) (1, ...)` keeps one owner where an object lists several,
+so neither join can fail on duplicate series. An owner of `<none>` (a bare
+pod or ReplicaSet) gives no row. Takes (dict "c" <cluster prefix>).
+*/}}
+{{- define "platform-alerts.podWorkload" -}}
+{{- $c := .c -}}
+topk by ({{ $c }}namespace, pod) (1, max by ({{ $c }}namespace, pod, workload_kind, workload) (label_replace(label_replace(kube_pod_owner{owner_kind!~"ReplicaSet|<none>|", owner_name!~"<none>|"}, "workload_kind", "$1", "owner_kind", "(.+)"), "workload", "$1", "owner_name", "(.+)") or label_replace(label_replace(max by ({{ $c }}namespace, pod, replicaset) (label_replace(kube_pod_owner{owner_kind="ReplicaSet", owner_name!~"<none>|"}, "replicaset", "$1", "owner_name", "(.+)")) * on ({{ $c }}namespace, replicaset) group_left(owner_kind, owner_name) topk by ({{ $c }}namespace, replicaset) (1, max by ({{ $c }}namespace, replicaset, owner_kind, owner_name) (kube_replicaset_owner{owner_kind!~"<none>|", owner_name!~"<none>|"})), "workload_kind", "$1", "owner_kind", "(.+)"), "workload", "$1", "owner_name", "(.+)")))
+{{- end -}}
+
+{{/*
+`expr` (a pod-level result: `namespace`, `pod`) with its workload's
+`workload_kind` and `workload` added. A pod whose owner is unknown (its
+kube_pod_owner dropped, an ephemeral namespace; a bare pod) keeps the
+result as it was, without them: the `or on (...)` half. So the alert never
+goes silent for want of an owner, and it is then simply not paired. Takes
+(dict "c" <cluster prefix> "expr" <expression>).
+*/}}
+{{- define "platform-alerts.withPodWorkload" -}}
+({{ .expr }}) * on ({{ .c }}namespace, pod) group_left(workload_kind, workload) {{ include "platform-alerts.podWorkload" (dict "c" .c) }} or on ({{ .c }}namespace, pod) ({{ .expr }})
+{{- end -}}
+
+{{/*
+`expr` (a result naming an object of kind `kind` in the label `label`, e.g.
+`Deployment` in `deployment`) with `workload_kind` and `workload` set from
+it; a series without the label gets neither. Takes (dict "expr" "kind"
+"label").
+*/}}
+{{- define "platform-alerts.withWorkload" -}}
+label_replace(label_replace(({{ .expr }}), "workload_kind", "{{ .kind }}", "{{ .label }}", ".+"), "workload", "$1", "{{ .label }}", "(.+)")
 {{- end -}}

@@ -1,0 +1,16 @@
+# #523: the alerts about one failing workload — platform-alerts' restarts and
+# workloadAbsent, and the vendored kubernetes-apps pod and Deployment rules —
+# carry one incident identity (alert_family WorkloadUnhealthy, alert_resource
+# <namespace>/<workload_kind>/<workload>), so the Deployment's critical holds
+# back the warnings of THAT workload in the same-incident inhibit rule.
+stores:
+  - name: metrics
+    rowsMetric: example_rows_inserted_total
+    selector: 'job="metrics"'
+groups:
+  restarts:
+    enabled: true
+  workloadAbsent:
+    enabled: true
+  upstream:
+    enabled: true

@@ -22,6 +22,7 @@ tests:
         severity: critical
         k8s_cluster_name: a
         namespace: backup
+        k8s_namespace_name: backup
         cronjob: daily
       exp_annotations:
         description: No successful run in 26h, or none at all in the 26h since it was created. A job that has stopped being scheduled, or never started, produces no failures at all, so this is the only rule that can see it. Check that the CronJob exists, is not suspended, and that its last Job completed.
@@ -70,6 +71,7 @@ tests:
         severity: critical
         k8s_cluster_name: a
         namespace: backup
+        k8s_namespace_name: backup
         cronjob: daily
       exp_annotations:
         description: No successful run in 26h, or none at all in the 26h since it was created. A job that has stopped being scheduled, or never started, produces no failures at all, so this is the only rule that can see it. Check that the CronJob exists, is not suspended, and that its last Job completed.
@@ -106,6 +108,7 @@ tests:
         severity: critical
         k8s_cluster_name: a
         namespace: backup
+        k8s_namespace_name: backup
         cronjob: daily
       exp_annotations:
         description: No successful run in 26h, or none at all in the 26h since it was created. A job that has stopped being scheduled, or never started, produces no failures at all, so this is the only rule that can see it. Check that the CronJob exists, is not suspended, and that its last Job completed.
@@ -142,6 +145,7 @@ tests:
         severity: critical
         k8s_cluster_name: a
         namespace: backup
+        k8s_namespace_name: backup
         cronjob: daily
       exp_annotations:
         description: No successful run in 26h, or none at all in the 26h since it was created. A job that has stopped being scheduled, or never started, produces no failures at all, so this is the only rule that can see it. Check that the CronJob exists, is not suspended, and that its last Job completed.
@@ -150,6 +154,7 @@ tests:
         severity: critical
         k8s_cluster_name: a
         namespace: backup
+        k8s_namespace_name: backup
         cronjob: hourly
       exp_annotations:
         description: No successful run in 26h, or none at all in the 26h since it was created. A job that has stopped being scheduled, or never started, produces no failures at all, so this is the only rule that can see it. Check that the CronJob exists, is not suspended, and that its last Job completed.
@@ -188,6 +193,7 @@ tests:
         severity: critical
         k8s_cluster_name: a
         namespace: backup
+        k8s_namespace_name: backup
         cronjob: daily
       exp_annotations:
         description: No successful run in 26h, or none at all in the 26h since it was created. A job that has stopped being scheduled, or never started, produces no failures at all, so this is the only rule that can see it. Check that the CronJob exists, is not suspended, and that its last Job completed.

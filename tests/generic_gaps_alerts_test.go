@@ -50,6 +50,23 @@ func TestGenericGapsRenderTheirExpressions(t *testing.T) {
 	pod := c + `, namespace, pod, container`
 	dep := c + `, namespace, deployment`
 	const prod = `{namespace=~"^(product-a|product-b)$"}`
+	// #523: the pod rules gain their pod's workload (an `or on (...)` join
+	// that keeps every series), the Deployment rule the Deployment's.
+	const none = `owner_name!~"<none>|"`
+	const toWorkload = `, "workload_kind", "$1", "owner_kind", "(.+)"), "workload", "$1", "owner_name", "(.+)")`
+	owners := `topk by (` + c + `, namespace, pod) (1, max by (` + c + `, namespace, pod, workload_kind, workload) (` +
+		`label_replace(label_replace(kube_pod_owner{owner_kind!~"ReplicaSet|<none>|", ` + none + `}` + toWorkload +
+		` or label_replace(label_replace(max by (` + c + `, namespace, pod, replicaset) (` +
+		`label_replace(kube_pod_owner{owner_kind="ReplicaSet", ` + none + `}, "replicaset", "$1", "owner_name", "(.+)"))` +
+		` * on (` + c + `, namespace, replicaset) group_left(owner_kind, owner_name)` +
+		` topk by (` + c + `, namespace, replicaset) (1, max by (` + c + `, namespace, replicaset, owner_kind, owner_name) (` +
+		`kube_replicaset_owner{owner_kind!~"<none>|", ` + none + `}))` + toWorkload + `))`
+	withPod := func(x string) string {
+		return `(` + x + `) * on (` + c + `, namespace, pod) group_left(workload_kind, workload) ` + owners + ` or on (` + c + `, namespace, pod) (` + x + `)`
+	}
+	withDeployment := func(x string) string {
+		return `label_replace(label_replace((` + x + `), "workload_kind", "Deployment", "deployment", ".+"), "workload", "$1", "deployment", "(.+)")`
+	}
 
 	cases := map[string]map[string]alertRow{
 		"platform-alerts.envoy-routes": {
@@ -76,22 +93,22 @@ func TestGenericGapsRenderTheirExpressions(t *testing.T) {
 		},
 		"platform-alerts.restarts": {
 			"ContainerOOMKilled": {
-				`max by (` + pod + `) (` + oom + ` == 1) and on (` + pod + `) max by (` + pod + `) (` + restarts("15m") + `) > 0`,
+				withPod(`max by (` + pod + `) (` + oom + ` == 1) and on (` + pod + `) max by (` + pod + `) (` + restarts("15m") + `) > 0`),
 				"", "warning"},
-			"ContainerRestartingOften": {`max by (` + pod + `) (` + restarts("1h") + `) > 5`, "", "warning"},
+			"ContainerRestartingOften": {withPod(`max by (` + pod + `) (` + restarts("1h") + `) > 5`), "", "warning"},
 			"ContainerProcessOOMKilled": {
-				`max by (` + pod + `) (increase(container_oom_events_total{namespace=~"^(product-a)$", container!="", container!="POD"}[15m])) > 0` +
-					` unless on (` + pod + `) ( max by (` + pod + `) (` + oom + ` == 1) and on (` + pod + `) max by (` + pod + `) (` + restarts("15m") + `) > 0 )`,
+				withPod(`max by (` + pod + `) (increase(container_oom_events_total{namespace=~"^(product-a)$", container!="", container!="POD"}[15m])) > 0` +
+					` unless on (` + pod + `) (max by (` + pod + `) (` + oom + ` == 1) and on (` + pod + `) max by (` + pod + `) (` + restarts("15m") + `) > 0)`),
 				"2m", "warning"},
 			"ContainerRestartingSlowly": {
-				`count_over_time((max by (` + pod + `) (increase(kube_pod_container_status_restarts_total{` +
-					`namespace=~"^(product-a)$", namespace!~"arc-.*|ci-.*"}[30m])) > 0)[6h:30m]) > 3`,
+				withPod(`count_over_time((max by (` + pod + `) (increase(kube_pod_container_status_restarts_total{` +
+					`namespace=~"^(product-a)$", namespace!~"arc-.*|ci-.*"}[30m])) > 0)[6h:30m]) > 3`),
 				"15m", "warning"},
 		},
 		"platform-alerts.workload-absent": {
 			"DeploymentNoAvailableReplicas": {
-				`max by (` + dep + `) (kube_deployment_status_replicas_available` + prod + `) == 0` +
-					` and on (` + dep + `) max by (` + dep + `) (kube_deployment_spec_replicas` + prod + `) > 0`,
+				withDeployment(`max by (` + dep + `) (kube_deployment_status_replicas_available` + prod + `) == 0` +
+					` and on (` + dep + `) max by (` + dep + `) (kube_deployment_spec_replicas` + prod + `) > 0`),
 				"10m", "critical"},
 		},
 	}

@@ -25,6 +25,7 @@ tests:
         severity: warning
         k8s_cluster_name: a
         namespace: external-secrets
+        k8s_namespace_name: external-secrets
         job: external-secrets-webhook
         pod: bad
       exp_annotations:
@@ -50,6 +51,7 @@ tests:
         severity: critical
         k8s_cluster_name: a
         namespace: external-secrets
+        k8s_namespace_name: external-secrets
         job: external-secrets-webhook
       exp_annotations:
         summary: No replica of the External Secrets webhook external-secrets-webhook has answered its scrape for 5m
@@ -72,6 +74,7 @@ tests:
         severity: critical
         k8s_cluster_name: a
         namespace: external-secrets
+        k8s_namespace_name: external-secrets
         job: external-secrets-webhook
       exp_annotations:
         summary: No replica of the External Secrets webhook external-secrets-webhook has answered its scrape for 5m
@@ -96,6 +99,7 @@ tests:
         severity: warning
         k8s_cluster_name: a
         namespace: external-secrets
+        k8s_namespace_name: external-secrets
         job: external-secrets-webhook
         pod: w-0
       exp_annotations:
@@ -113,6 +117,7 @@ tests:
         severity: critical
         k8s_cluster_name: a
         namespace: external-secrets
+        k8s_namespace_name: external-secrets
         job: external-secrets-webhook
       exp_annotations:
         summary: No replica of the External Secrets webhook external-secrets-webhook has answered its scrape for 5m
@@ -162,6 +167,7 @@ tests:
         severity: critical
         k8s_cluster_name: a
         namespace: external-secrets
+        k8s_namespace_name: external-secrets
         job: external-secrets-webhook
       exp_annotations:
         summary: No replica of the External Secrets webhook external-secrets-webhook has answered its scrape for 5m

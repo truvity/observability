@@ -23,6 +23,8 @@ spec:
           == 0
         for: 10m
         labels:
+          k8s_namespace_name: '{{ if $labels.k8s_namespace_name }}{{ $labels.k8s_namespace_name
+            }}{{ else }}{{ $labels.namespace }}{{ end }}'
           severity: critical
       - alert: AlertmanagerMembersInconsistent
         annotations:
@@ -35,6 +37,8 @@ spec:
           by(namespace,service)
         for: 15m
         labels:
+          k8s_namespace_name: '{{ if $labels.k8s_namespace_name }}{{ $labels.k8s_namespace_name
+            }}{{ else }}{{ $labels.namespace }}{{ end }}'
           severity: critical
       - alert: AlertmanagerFailedToSendAlerts
         annotations:
@@ -48,6 +52,8 @@ spec:
           > 0.01
         for: 5m
         labels:
+          k8s_namespace_name: '{{ if $labels.k8s_namespace_name }}{{ $labels.k8s_namespace_name
+            }}{{ else }}{{ $labels.namespace }}{{ end }}'
           severity: warning
       - alert: AlertmanagerClusterFailedToSendAlerts
         annotations:
@@ -62,6 +68,8 @@ spec:
           > 0) by(namespace,service,integration) > 0.01
         for: 5m
         labels:
+          k8s_namespace_name: '{{ if $labels.k8s_namespace_name }}{{ $labels.k8s_namespace_name
+            }}{{ else }}{{ $labels.namespace }}{{ end }}'
           severity: critical
       - alert: AlertmanagerClusterFailedToSendAlerts
         annotations:
@@ -76,6 +84,8 @@ spec:
           > 0) by(namespace,service,integration) > 0.01
         for: 5m
         labels:
+          k8s_namespace_name: '{{ if $labels.k8s_namespace_name }}{{ $labels.k8s_namespace_name
+            }}{{ else }}{{ $labels.namespace }}{{ end }}'
           severity: warning
       - alert: AlertmanagerConfigInconsistent
         annotations:
@@ -87,6 +97,8 @@ spec:
           by(namespace,service)) by(namespace,service) != 1
         for: 20m
         labels:
+          k8s_namespace_name: '{{ if $labels.k8s_namespace_name }}{{ $labels.k8s_namespace_name
+            }}{{ else }}{{ $labels.namespace }}{{ end }}'
           severity: critical
       - alert: AlertmanagerClusterDown
         annotations:
@@ -100,6 +112,8 @@ spec:
           by(namespace,service)) >= 0.5
         for: 5m
         labels:
+          k8s_namespace_name: '{{ if $labels.k8s_namespace_name }}{{ $labels.k8s_namespace_name
+            }}{{ else }}{{ $labels.namespace }}{{ end }}'
           severity: critical
       - alert: AlertmanagerClusterCrashlooping
         annotations:
@@ -113,6 +127,8 @@ spec:
           by(namespace,service)) >= 0.5
         for: 5m
         labels:
+          k8s_namespace_name: '{{ if $labels.k8s_namespace_name }}{{ $labels.k8s_namespace_name
+            }}{{ else }}{{ $labels.namespace }}{{ end }}'
           severity: critical
       - alert: AlertmanagerClusterFailedPeers
         annotations:
@@ -124,6 +140,8 @@ spec:
           > 0
         for: 15m
         labels:
+          k8s_namespace_name: '{{ if $labels.k8s_namespace_name }}{{ $labels.k8s_namespace_name
+            }}{{ else }}{{ $labels.namespace }}{{ end }}'
           severity: warning
 
 ---
@@ -152,6 +170,8 @@ spec:
           by(k8s_cluster_name,job,namespace,service))) > 10
         for: 10m
         labels:
+          k8s_namespace_name: '{{ if $labels.k8s_namespace_name }}{{ $labels.k8s_namespace_name
+            }}{{ else }}{{ $labels.namespace }}{{ end }}'
           severity: warning
       - alert: Watchdog
         annotations:
@@ -166,6 +186,8 @@ spec:
             working properly.
         expr: vector(1)
         labels:
+          k8s_namespace_name: '{{ if $labels.k8s_namespace_name }}{{ $labels.k8s_namespace_name
+            }}{{ else }}{{ $labels.namespace }}{{ end }}'
           severity: none
       - alert: InfoInhibitor
         annotations:
@@ -181,6 +203,8 @@ spec:
         expr: group(ALERTS{severity="info"} == 1) by(namespace) unless on(namespace) group(ALERTS{alertname!="InfoInhibitor",alertstate="firing",severity=~"warning|critical"}
           == 1) by(namespace)
         labels:
+          k8s_namespace_name: '{{ if $labels.k8s_namespace_name }}{{ $labels.k8s_namespace_name
+            }}{{ else }}{{ $labels.namespace }}{{ end }}'
           severity: none
 
 ---
@@ -638,10 +662,28 @@ spec:
             }}.'
           runbook_url: https://runbooks.prometheus-operator.dev/runbooks/kubernetes/kubepodcrashlooping
           summary: Pod is crash looping.
-        expr: max_over_time(kube_pod_container_status_waiting_reason{reason="CrashLoopBackOff",job="kube-state-metrics",namespace=~".*"}[5m])
-          >= 1
+        expr: (max_over_time(kube_pod_container_status_waiting_reason{reason="CrashLoopBackOff",job="kube-state-metrics",namespace=~".*"}[5m])
+          >= 1) * on (k8s_cluster_name, namespace, pod) group_left(workload_kind, workload)
+          topk by (k8s_cluster_name, namespace, pod) (1, max by (k8s_cluster_name, namespace,
+          pod, workload_kind, workload) (label_replace(label_replace(kube_pod_owner{owner_kind!~"ReplicaSet|<none>|",
+          owner_name!~"<none>|"}, "workload_kind", "$1", "owner_kind", "(.+)"), "workload",
+          "$1", "owner_name", "(.+)") or label_replace(label_replace(max by (k8s_cluster_name,
+          namespace, pod, replicaset) (label_replace(kube_pod_owner{owner_kind="ReplicaSet",
+          owner_name!~"<none>|"}, "replicaset", "$1", "owner_name", "(.+)")) * on (k8s_cluster_name,
+          namespace, replicaset) group_left(owner_kind, owner_name) topk by (k8s_cluster_name,
+          namespace, replicaset) (1, max by (k8s_cluster_name, namespace, replicaset, owner_kind,
+          owner_name) (kube_replicaset_owner{owner_kind!~"<none>|", owner_name!~"<none>|"})),
+          "workload_kind", "$1", "owner_kind", "(.+)"), "workload", "$1", "owner_name",
+          "(.+)"))) or on (k8s_cluster_name, namespace, pod) (max_over_time(kube_pod_container_status_waiting_reason{reason="CrashLoopBackOff",job="kube-state-metrics",namespace=~".*"}[5m])
+          >= 1)
         for: 15m
         labels:
+          alert_family: WorkloadUnhealthy
+          alert_resource: '{{ if and $labels.namespace $labels.workload_kind $labels.workload
+            }}{{ $labels.namespace }}/{{ $labels.workload_kind }}/{{ $labels.workload }}{{
+            end }}'
+          k8s_namespace_name: '{{ if $labels.k8s_namespace_name }}{{ $labels.k8s_namespace_name
+            }}{{ else }}{{ $labels.namespace }}{{ end }}'
           severity: warning
       - alert: KubePodNotReady
         annotations:
@@ -649,16 +691,40 @@ spec:
             state for longer than 15 minutes on cluster {{ $labels.k8s_cluster_name }}.
           runbook_url: https://runbooks.prometheus-operator.dev/runbooks/kubernetes/kubepodnotready
           summary: Pod has been in a non-ready state for more than 15 minutes.
-        expr: (sum(max(kube_pod_status_phase{job="kube-state-metrics",phase=~"Pending|Unknown",namespace=~".*"}
+        expr: ((sum(max(kube_pod_status_phase{job="kube-state-metrics",phase=~"Pending|Unknown",namespace=~".*"}
           or ((kube_pod_status_phase{job="kube-state-metrics",phase="Running",namespace=~".*"}
           == 1) and on(namespace,pod,k8s_cluster_name) (kube_pod_status_ready{job="kube-state-metrics",condition="true",namespace=~".*"}
           == 0))) by(namespace,pod,job,k8s_cluster_name) * on(namespace,pod,k8s_cluster_name)
           group_left() topk(1, max(kube_pod_owner{owner_kind!="Job"}) by(namespace,pod,owner_kind,k8s_cluster_name))
           by(namespace,pod,k8s_cluster_name)) by(namespace,pod,job,k8s_cluster_name) > 0)
           unless on(namespace,pod,k8s_cluster_name) (kube_pod_status_reason{job="kube-state-metrics",reason="SchedulingGated",namespace=~".*"}
-          == 1)
+          == 1)) * on (k8s_cluster_name, namespace, pod) group_left(workload_kind, workload)
+          topk by (k8s_cluster_name, namespace, pod) (1, max by (k8s_cluster_name, namespace,
+          pod, workload_kind, workload) (label_replace(label_replace(kube_pod_owner{owner_kind!~"ReplicaSet|<none>|",
+          owner_name!~"<none>|"}, "workload_kind", "$1", "owner_kind", "(.+)"), "workload",
+          "$1", "owner_name", "(.+)") or label_replace(label_replace(max by (k8s_cluster_name,
+          namespace, pod, replicaset) (label_replace(kube_pod_owner{owner_kind="ReplicaSet",
+          owner_name!~"<none>|"}, "replicaset", "$1", "owner_name", "(.+)")) * on (k8s_cluster_name,
+          namespace, replicaset) group_left(owner_kind, owner_name) topk by (k8s_cluster_name,
+          namespace, replicaset) (1, max by (k8s_cluster_name, namespace, replicaset, owner_kind,
+          owner_name) (kube_replicaset_owner{owner_kind!~"<none>|", owner_name!~"<none>|"})),
+          "workload_kind", "$1", "owner_kind", "(.+)"), "workload", "$1", "owner_name",
+          "(.+)"))) or on (k8s_cluster_name, namespace, pod) ((sum(max(kube_pod_status_phase{job="kube-state-metrics",phase=~"Pending|Unknown",namespace=~".*"}
+          or ((kube_pod_status_phase{job="kube-state-metrics",phase="Running",namespace=~".*"}
+          == 1) and on(namespace,pod,k8s_cluster_name) (kube_pod_status_ready{job="kube-state-metrics",condition="true",namespace=~".*"}
+          == 0))) by(namespace,pod,job,k8s_cluster_name) * on(namespace,pod,k8s_cluster_name)
+          group_left() topk(1, max(kube_pod_owner{owner_kind!="Job"}) by(namespace,pod,owner_kind,k8s_cluster_name))
+          by(namespace,pod,k8s_cluster_name)) by(namespace,pod,job,k8s_cluster_name) > 0)
+          unless on(namespace,pod,k8s_cluster_name) (kube_pod_status_reason{job="kube-state-metrics",reason="SchedulingGated",namespace=~".*"}
+          == 1))
         for: 15m
         labels:
+          alert_family: WorkloadUnhealthy
+          alert_resource: '{{ if and $labels.namespace $labels.workload_kind $labels.workload
+            }}{{ $labels.namespace }}/{{ $labels.workload_kind }}/{{ $labels.workload }}{{
+            end }}'
+          k8s_namespace_name: '{{ if $labels.k8s_namespace_name }}{{ $labels.k8s_namespace_name
+            }}{{ else }}{{ $labels.namespace }}{{ end }}'
           severity: warning
       - alert: KubeDeploymentGenerationMismatch
         annotations:
@@ -671,6 +737,8 @@ spec:
           != kube_deployment_metadata_generation{job="kube-state-metrics",namespace=~".*"}
         for: 15m
         labels:
+          k8s_namespace_name: '{{ if $labels.k8s_namespace_name }}{{ $labels.k8s_namespace_name
+            }}{{ else }}{{ $labels.namespace }}{{ end }}'
           severity: warning
       - alert: KubeDeploymentReplicasMismatch
         annotations:
@@ -679,12 +747,19 @@ spec:
             {{ $labels.k8s_cluster_name }}.
           runbook_url: https://runbooks.prometheus-operator.dev/runbooks/kubernetes/kubedeploymentreplicasmismatch
           summary: Deployment has not matched the expected number of replicas.
-        expr: (kube_deployment_spec_replicas{job="kube-state-metrics",namespace=~".*"} >
-          kube_deployment_status_replicas_available{job="kube-state-metrics",namespace=~".*"})
+        expr: label_replace(label_replace(((kube_deployment_spec_replicas{job="kube-state-metrics",namespace=~".*"}
+          > kube_deployment_status_replicas_available{job="kube-state-metrics",namespace=~".*"})
           and (changes(kube_deployment_status_replicas_updated{job="kube-state-metrics",namespace=~".*"}[10m])
-          == 0)
+          == 0)), "workload_kind", "Deployment", "deployment", ".+"), "workload", "$1",
+          "deployment", "(.+)")
         for: 15m
         labels:
+          alert_family: WorkloadUnhealthy
+          alert_resource: '{{ if and $labels.namespace $labels.workload_kind $labels.workload
+            }}{{ $labels.namespace }}/{{ $labels.workload_kind }}/{{ $labels.workload }}{{
+            end }}'
+          k8s_namespace_name: '{{ if $labels.k8s_namespace_name }}{{ $labels.k8s_namespace_name
+            }}{{ else }}{{ $labels.namespace }}{{ end }}'
           severity: warning
       - alert: KubeDeploymentRolloutStuck
         annotations:
@@ -693,10 +768,17 @@ spec:
             }}.
           runbook_url: https://runbooks.prometheus-operator.dev/runbooks/kubernetes/kubedeploymentrolloutstuck
           summary: Deployment rollout is not progressing.
-        expr: kube_deployment_status_condition{condition="Progressing",status="false",job="kube-state-metrics",namespace=~".*"}
-          != 0
+        expr: label_replace(label_replace((kube_deployment_status_condition{condition="Progressing",status="false",job="kube-state-metrics",namespace=~".*"}
+          != 0), "workload_kind", "Deployment", "deployment", ".+"), "workload", "$1", "deployment",
+          "(.+)")
         for: 15m
         labels:
+          alert_family: WorkloadUnhealthy
+          alert_resource: '{{ if and $labels.namespace $labels.workload_kind $labels.workload
+            }}{{ $labels.namespace }}/{{ $labels.workload_kind }}/{{ $labels.workload }}{{
+            end }}'
+          k8s_namespace_name: '{{ if $labels.k8s_namespace_name }}{{ $labels.k8s_namespace_name
+            }}{{ else }}{{ $labels.namespace }}{{ end }}'
           severity: warning
       - alert: KubeStatefulSetReplicasMismatch
         annotations:
@@ -710,6 +792,8 @@ spec:
           == 0)
         for: 15m
         labels:
+          k8s_namespace_name: '{{ if $labels.k8s_namespace_name }}{{ $labels.k8s_namespace_name
+            }}{{ else }}{{ $labels.namespace }}{{ end }}'
           severity: warning
       - alert: KubeStatefulSetGenerationMismatch
         annotations:
@@ -722,6 +806,8 @@ spec:
           != kube_statefulset_metadata_generation{job="kube-state-metrics",namespace=~".*"}
         for: 15m
         labels:
+          k8s_namespace_name: '{{ if $labels.k8s_namespace_name }}{{ $labels.k8s_namespace_name
+            }}{{ else }}{{ $labels.namespace }}{{ end }}'
           severity: warning
       - alert: KubeStatefulSetUpdateNotRolledOut
         annotations:
@@ -737,6 +823,8 @@ spec:
           == 0)
         for: 15m
         labels:
+          k8s_namespace_name: '{{ if $labels.k8s_namespace_name }}{{ $labels.k8s_namespace_name
+            }}{{ else }}{{ $labels.namespace }}{{ end }}'
           severity: warning
       - alert: KubeContainerWaiting
         annotations:
@@ -749,6 +837,8 @@ spec:
           > 0
         for: 1h
         labels:
+          k8s_namespace_name: '{{ if $labels.k8s_namespace_name }}{{ $labels.k8s_namespace_name
+            }}{{ else }}{{ $labels.namespace }}{{ end }}'
           severity: warning
       - alert: KubeDaemonSetNotScheduled
         annotations:
@@ -761,6 +851,8 @@ spec:
           > 0
         for: 10m
         labels:
+          k8s_namespace_name: '{{ if $labels.k8s_namespace_name }}{{ $labels.k8s_namespace_name
+            }}{{ else }}{{ $labels.namespace }}{{ end }}'
           severity: warning
       - alert: KubeJobNotCompleted
         annotations:
@@ -774,6 +866,8 @@ spec:
           > 43200) unless on(namespace,job_name,k8s_cluster_name) max(kube_job_labels{job="kube-state-metrics",label_excluded_from_alerts="true",namespace=~".*"}
           == 1) by(namespace,job_name,k8s_cluster_name)
         labels:
+          k8s_namespace_name: '{{ if $labels.k8s_namespace_name }}{{ $labels.k8s_namespace_name
+            }}{{ else }}{{ $labels.namespace }}{{ end }}'
           severity: warning
       - alert: KubeHpaReplicasMismatch
         annotations:
@@ -792,6 +886,8 @@ spec:
           == 0)
         for: 15m
         labels:
+          k8s_namespace_name: '{{ if $labels.k8s_namespace_name }}{{ $labels.k8s_namespace_name
+            }}{{ else }}{{ $labels.namespace }}{{ end }}'
           severity: warning
       - alert: KubeHpaMaxedOut
         annotations:
@@ -806,6 +902,8 @@ spec:
           != kube_horizontalpodautoscaler_spec_min_replicas{job="kube-state-metrics",namespace=~".*"})
         for: 15m
         labels:
+          k8s_namespace_name: '{{ if $labels.k8s_namespace_name }}{{ $labels.k8s_namespace_name
+            }}{{ else }}{{ $labels.namespace }}{{ end }}'
           severity: warning
       - alert: KubePdbNotEnoughHealthyPods
         annotations:
@@ -820,6 +918,8 @@ spec:
           > 0)
         for: 15m
         labels:
+          k8s_namespace_name: '{{ if $labels.k8s_namespace_name }}{{ $labels.k8s_namespace_name
+            }}{{ else }}{{ $labels.namespace }}{{ end }}'
           severity: warning
 
 ---
@@ -854,6 +954,8 @@ spec:
           by(k8s_cluster_name)) > 0)) > 0)
         for: 10m
         labels:
+          k8s_namespace_name: '{{ if $labels.k8s_namespace_name }}{{ $labels.k8s_namespace_name
+            }}{{ else }}{{ $labels.namespace }}{{ end }}'
           severity: warning
       - alert: KubeMemoryOvercommit
         annotations:
@@ -871,6 +973,8 @@ spec:
           by(k8s_cluster_name)) > 0)) > 0)
         for: 10m
         labels:
+          k8s_namespace_name: '{{ if $labels.k8s_namespace_name }}{{ $labels.k8s_namespace_name
+            }}{{ else }}{{ $labels.namespace }}{{ end }}'
           severity: warning
       - alert: KubeCPUQuotaOvercommit
         annotations:
@@ -883,6 +987,8 @@ spec:
           by(k8s_cluster_name)) > 1.5
         for: 5m
         labels:
+          k8s_namespace_name: '{{ if $labels.k8s_namespace_name }}{{ $labels.k8s_namespace_name
+            }}{{ else }}{{ $labels.namespace }}{{ end }}'
           severity: warning
       - alert: KubeMemoryQuotaOvercommit
         annotations:
@@ -895,6 +1001,8 @@ spec:
           by(k8s_cluster_name)) > 1.5
         for: 5m
         labels:
+          k8s_namespace_name: '{{ if $labels.k8s_namespace_name }}{{ $labels.k8s_namespace_name
+            }}{{ else }}{{ $labels.namespace }}{{ end }}'
           severity: warning
       - alert: KubeQuotaAlmostFull
         annotations:
@@ -910,6 +1018,8 @@ spec:
           > 0.9) < 1
         for: 15m
         labels:
+          k8s_namespace_name: '{{ if $labels.k8s_namespace_name }}{{ $labels.k8s_namespace_name
+            }}{{ else }}{{ $labels.namespace }}{{ end }}'
           severity: info
       - alert: KubeQuotaFullyUsed
         annotations:
@@ -925,6 +1035,8 @@ spec:
           == 1
         for: 15m
         labels:
+          k8s_namespace_name: '{{ if $labels.k8s_namespace_name }}{{ $labels.k8s_namespace_name
+            }}{{ else }}{{ $labels.namespace }}{{ end }}'
           severity: info
       - alert: KubeQuotaExceeded
         annotations:
@@ -940,6 +1052,8 @@ spec:
           > 1
         for: 15m
         labels:
+          k8s_namespace_name: '{{ if $labels.k8s_namespace_name }}{{ $labels.k8s_namespace_name
+            }}{{ else }}{{ $labels.namespace }}{{ end }}'
           severity: warning
       - alert: CPUThrottlingHigh
         annotations:
@@ -956,6 +1070,8 @@ spec:
           > 0.25
         for: 15m
         labels:
+          k8s_namespace_name: '{{ if $labels.k8s_namespace_name }}{{ $labels.k8s_namespace_name
+            }}{{ else }}{{ $labels.namespace }}{{ end }}'
           severity: info
 
 ---
@@ -989,6 +1105,8 @@ spec:
           == 1)
         for: 1m
         labels:
+          k8s_namespace_name: '{{ if $labels.k8s_namespace_name }}{{ $labels.k8s_namespace_name
+            }}{{ else }}{{ $labels.namespace }}{{ end }}'
           severity: critical
       - alert: KubePersistentVolumeFillingUp
         annotations:
@@ -1007,6 +1125,8 @@ spec:
           == 1)
         for: 1h
         labels:
+          k8s_namespace_name: '{{ if $labels.k8s_namespace_name }}{{ $labels.k8s_namespace_name
+            }}{{ else }}{{ $labels.namespace }}{{ end }}'
           severity: warning
       - alert: KubePersistentVolumeInodesFillingUp
         annotations:
@@ -1024,6 +1144,8 @@ spec:
           == 1)
         for: 1m
         labels:
+          k8s_namespace_name: '{{ if $labels.k8s_namespace_name }}{{ $labels.k8s_namespace_name
+            }}{{ else }}{{ $labels.namespace }}{{ end }}'
           severity: critical
       - alert: KubePersistentVolumeInodesFillingUp
         annotations:
@@ -1042,6 +1164,8 @@ spec:
           == 1)
         for: 1h
         labels:
+          k8s_namespace_name: '{{ if $labels.k8s_namespace_name }}{{ $labels.k8s_namespace_name
+            }}{{ else }}{{ $labels.namespace }}{{ end }}'
           severity: warning
       - alert: KubePersistentVolumeErrors
         annotations:
@@ -1053,6 +1177,8 @@ spec:
           > 0
         for: 5m
         labels:
+          k8s_namespace_name: '{{ if $labels.k8s_namespace_name }}{{ $labels.k8s_namespace_name
+            }}{{ else }}{{ $labels.namespace }}{{ end }}'
           severity: critical
 
 ---
@@ -1082,6 +1208,8 @@ spec:
           by(k8s_cluster_name) > 1
         for: 15m
         labels:
+          k8s_namespace_name: '{{ if $labels.k8s_namespace_name }}{{ $labels.k8s_namespace_name
+            }}{{ else }}{{ $labels.namespace }}{{ end }}'
           severity: warning
       - alert: KubeClientErrors
         annotations:
@@ -1095,6 +1223,8 @@ spec:
           > 0.01
         for: 15m
         labels:
+          k8s_namespace_name: '{{ if $labels.k8s_namespace_name }}{{ $labels.k8s_namespace_name
+            }}{{ else }}{{ $labels.namespace }}{{ end }}'
           severity: warning
 
 ---
@@ -1124,6 +1254,8 @@ spec:
           == 0)
         for: 15m
         labels:
+          k8s_namespace_name: '{{ if $labels.k8s_namespace_name }}{{ $labels.k8s_namespace_name
+            }}{{ else }}{{ $labels.namespace }}{{ end }}'
           severity: warning
       - alert: KubeNodeUnreachable
         annotations:
@@ -1136,6 +1268,8 @@ spec:
           == 1
         for: 15m
         labels:
+          k8s_namespace_name: '{{ if $labels.k8s_namespace_name }}{{ $labels.k8s_namespace_name
+            }}{{ else }}{{ $labels.namespace }}{{ end }}'
           severity: warning
 
 ---
@@ -1195,6 +1329,8 @@ spec:
         expr: changes(process_start_time_seconds{job=~".*(victoriametrics|vmselect|vminsert|vmstorage|vmagent|vmalert|vmsingle|vmalertmanager|vmauth).*"}[15m])
           > 2
         labels:
+          k8s_namespace_name: '{{ if $labels.k8s_namespace_name }}{{ $labels.k8s_namespace_name
+            }}{{ else }}{{ $labels.namespace }}{{ end }}'
           severity: critical
       - alert: UncleanShutdown
         annotations:
@@ -1209,6 +1345,8 @@ spec:
         expr: (vm_app_prev_shutdown_unclean == 1) and ((time() - vm_app_start_timestamp)
           < 600)
         labels:
+          k8s_namespace_name: '{{ if $labels.k8s_namespace_name }}{{ $labels.k8s_namespace_name
+            }}{{ else }}{{ $labels.namespace }}{{ end }}'
           severity: warning
       - alert: ServiceDown
         annotations:
@@ -1219,6 +1357,8 @@ spec:
           == 0
         for: 2m
         labels:
+          k8s_namespace_name: '{{ if $labels.k8s_namespace_name }}{{ $labels.k8s_namespace_name
+            }}{{ else }}{{ $labels.namespace }}{{ end }}'
           severity: critical
       - alert: ProcessNearFDLimits
         annotations:
@@ -1230,6 +1370,8 @@ spec:
         expr: ((process_max_fds - process_open_fds) < 100) and (process_max_fds > 0)
         for: 5m
         labels:
+          k8s_namespace_name: '{{ if $labels.k8s_namespace_name }}{{ $labels.k8s_namespace_name
+            }}{{ else }}{{ $labels.namespace }}{{ end }}'
           severity: critical
       - alert: TooHighMemoryUsage
         annotations:
@@ -1242,6 +1384,8 @@ spec:
           > 0.8
         for: 5m
         labels:
+          k8s_namespace_name: '{{ if $labels.k8s_namespace_name }}{{ $labels.k8s_namespace_name
+            }}{{ else }}{{ $labels.namespace }}{{ end }}'
           severity: critical
       - alert: TooHighCPUUsage
         annotations:
@@ -1252,6 +1396,8 @@ spec:
         expr: (rate(process_cpu_seconds_total[5m]) / process_cpu_cores_available) > 0.9
         for: 5m
         labels:
+          k8s_namespace_name: '{{ if $labels.k8s_namespace_name }}{{ $labels.k8s_namespace_name
+            }}{{ else }}{{ $labels.namespace }}{{ end }}'
           severity: critical
       - alert: TooHighGoroutineSchedulingLatency
         annotations:
@@ -1263,6 +1409,8 @@ spec:
           by(le,job,instance)) > 0.1
         for: 15m
         labels:
+          k8s_namespace_name: '{{ if $labels.k8s_namespace_name }}{{ $labels.k8s_namespace_name
+            }}{{ else }}{{ $labels.namespace }}{{ end }}'
           severity: critical
       - alert: TooManyErrorLogs
         annotations:
@@ -1285,6 +1433,8 @@ spec:
           > 0
         for: 5m
         labels:
+          k8s_namespace_name: '{{ if $labels.k8s_namespace_name }}{{ $labels.k8s_namespace_name
+            }}{{ else }}{{ $labels.namespace }}{{ end }}'
           severity: warning
       - alert: TooManyLogs
         annotations:
@@ -1302,6 +1452,8 @@ spec:
           > 0
         for: 15m
         labels:
+          k8s_namespace_name: '{{ if $labels.k8s_namespace_name }}{{ $labels.k8s_namespace_name
+            }}{{ else }}{{ $labels.namespace }}{{ end }}'
           severity: warning
       - alert: ConcurrentInsertsHitTheLimit
         annotations:
@@ -1317,6 +1469,8 @@ spec:
         expr: avg_over_time(vm_concurrent_insert_current[1m]) >= vm_concurrent_insert_capacity
         for: 15m
         labels:
+          k8s_namespace_name: '{{ if $labels.k8s_namespace_name }}{{ $labels.k8s_namespace_name
+            }}{{ else }}{{ $labels.namespace }}{{ end }}'
           severity: warning
       - alert: TooHighQueryLoad
         annotations:
@@ -1335,6 +1489,8 @@ spec:
         expr: increase(vm_concurrent_select_limit_timeout_total[5m]) > 0
         for: 15m
         labels:
+          k8s_namespace_name: '{{ if $labels.k8s_namespace_name }}{{ $labels.k8s_namespace_name
+            }}{{ else }}{{ $labels.namespace }}{{ end }}'
           severity: warning
       - alert: RowsRejectedOnIngestion
         annotations:
@@ -1344,6 +1500,8 @@ spec:
         expr: rate(vm_rows_ignored_total[5m]) > 0
         for: 15m
         labels:
+          k8s_namespace_name: '{{ if $labels.k8s_namespace_name }}{{ $labels.k8s_namespace_name
+            }}{{ else }}{{ $labels.namespace }}{{ end }}'
           severity: warning
 
 ---
@@ -1371,6 +1529,8 @@ spec:
             }}
         expr: vmalert_config_last_reload_successful != 1
         labels:
+          k8s_namespace_name: '{{ if $labels.k8s_namespace_name }}{{ $labels.k8s_namespace_name
+            }}{{ else }}{{ $labels.namespace }}{{ end }}'
           severity: warning
       - alert: AlertingRulesError
         annotations:
@@ -1383,6 +1543,8 @@ spec:
         expr: sum(increase(vmalert_alerting_rules_errors_total[5m])) without(id) > 0
         for: 5m
         labels:
+          k8s_namespace_name: '{{ if $labels.k8s_namespace_name }}{{ $labels.k8s_namespace_name
+            }}{{ else }}{{ $labels.namespace }}{{ end }}'
           severity: warning
       - alert: RecordingRulesError
         annotations:
@@ -1396,6 +1558,8 @@ spec:
         expr: sum(increase(vmalert_recording_rules_errors_total[5m])) without(id) > 0
         for: 5m
         labels:
+          k8s_namespace_name: '{{ if $labels.k8s_namespace_name }}{{ $labels.k8s_namespace_name
+            }}{{ else }}{{ $labels.namespace }}{{ end }}'
           severity: warning
       - alert: RecordingRulesNoData
         annotations:
@@ -1410,6 +1574,8 @@ spec:
           without(id) < 1
         for: 30m
         labels:
+          k8s_namespace_name: '{{ if $labels.k8s_namespace_name }}{{ $labels.k8s_namespace_name
+            }}{{ else }}{{ $labels.namespace }}{{ end }}'
           severity: info
       - alert: TooManyMissedIterations
         annotations:
@@ -1423,6 +1589,8 @@ spec:
         expr: increase(vmalert_iteration_missed_total[5m]) > 0
         for: 15m
         labels:
+          k8s_namespace_name: '{{ if $labels.k8s_namespace_name }}{{ $labels.k8s_namespace_name
+            }}{{ else }}{{ $labels.namespace }}{{ end }}'
           severity: warning
       - alert: GroupIterationReset
         annotations:
@@ -1437,6 +1605,8 @@ spec:
         expr: increase(vmalert_iteration_reset_total[5m]) > 0
         for: 5m
         labels:
+          k8s_namespace_name: '{{ if $labels.k8s_namespace_name }}{{ $labels.k8s_namespace_name
+            }}{{ else }}{{ $labels.namespace }}{{ end }}'
           severity: warning
       - alert: RemoteWriteErrors
         annotations:
@@ -1448,6 +1618,8 @@ spec:
         expr: increase(vmalert_remotewrite_errors_total[5m]) > 0
         for: 15m
         labels:
+          k8s_namespace_name: '{{ if $labels.k8s_namespace_name }}{{ $labels.k8s_namespace_name
+            }}{{ else }}{{ $labels.namespace }}{{ end }}'
           severity: warning
       - alert: RemoteWriteDroppingData
         annotations:
@@ -1460,6 +1632,8 @@ spec:
         expr: increase(vmalert_remotewrite_dropped_rows_total[5m]) > 0
         for: 5m
         labels:
+          k8s_namespace_name: '{{ if $labels.k8s_namespace_name }}{{ $labels.k8s_namespace_name
+            }}{{ else }}{{ $labels.namespace }}{{ end }}'
           severity: critical
       - alert: RemoteWriteQueueHighUsage
         annotations:
@@ -1480,6 +1654,8 @@ spec:
           by(job,instance,vmrange)) / vmalert_remotewrite_queue_capacity) > 0.8
         for: 15m
         labels:
+          k8s_namespace_name: '{{ if $labels.k8s_namespace_name }}{{ $labels.k8s_namespace_name
+            }}{{ else }}{{ $labels.namespace }}{{ end }}'
           severity: warning
       - alert: AlertmanagerErrors
         annotations:
@@ -1491,6 +1667,8 @@ spec:
         expr: increase(vmalert_alerts_send_errors_total[5m]) > 0
         for: 15m
         labels:
+          k8s_namespace_name: '{{ if $labels.k8s_namespace_name }}{{ $labels.k8s_namespace_name
+            }}{{ else }}{{ $labels.namespace }}{{ end }}'
           severity: warning
       - alert: AlertingRuleResultsApproachingLimit
         annotations:
@@ -1507,6 +1685,8 @@ spec:
           (min(vmalert_group_rule_results_limit) by(group,file) > 0)
         for: 5m
         labels:
+          k8s_namespace_name: '{{ if $labels.k8s_namespace_name }}{{ $labels.k8s_namespace_name
+            }}{{ else }}{{ $labels.namespace }}{{ end }}'
           severity: warning
       - alert: RecordingRuleResultsApproachingLimit
         annotations:
@@ -1523,6 +1703,8 @@ spec:
           (min(vmalert_group_rule_results_limit) by(group,file) > 0)
         for: 5m
         labels:
+          k8s_namespace_name: '{{ if $labels.k8s_namespace_name }}{{ $labels.k8s_namespace_name
+            }}{{ else }}{{ $labels.namespace }}{{ end }}'
           severity: warning
 
 ---
@@ -1552,6 +1734,8 @@ spec:
           by(k8s_cluster_name) > 0
         for: 15m
         labels:
+          k8s_namespace_name: '{{ if $labels.k8s_namespace_name }}{{ $labels.k8s_namespace_name
+            }}{{ else }}{{ $labels.namespace }}{{ end }}'
           severity: warning
           show_at: dashboard
       - alert: ReconcileErrors
@@ -1565,6 +1749,8 @@ spec:
           by(k8s_cluster_name) > 0
         for: 10m
         labels:
+          k8s_namespace_name: '{{ if $labels.k8s_namespace_name }}{{ $labels.k8s_namespace_name
+            }}{{ else }}{{ $labels.namespace }}{{ end }}'
           severity: warning
           show_at: dashboard
       - alert: HighQueueDepth
@@ -1578,6 +1764,8 @@ spec:
           by(name,k8s_cluster_name) > 10
         for: 15m
         labels:
+          k8s_namespace_name: '{{ if $labels.k8s_namespace_name }}{{ $labels.k8s_namespace_name
+            }}{{ else }}{{ $labels.namespace }}{{ end }}'
           severity: warning
           show_at: dashboard
 
@@ -1614,6 +1802,8 @@ spec:
           without(type))))) < 259200) > 0
         for: 30m
         labels:
+          k8s_namespace_name: '{{ if $labels.k8s_namespace_name }}{{ $labels.k8s_namespace_name
+            }}{{ else }}{{ $labels.namespace }}{{ end }}'
           severity: critical
       - alert: NodeBecomesReadonlyIn3Days
         annotations:
@@ -1631,6 +1821,8 @@ spec:
           > 0
         for: 30m
         labels:
+          k8s_namespace_name: '{{ if $labels.k8s_namespace_name }}{{ $labels.k8s_namespace_name
+            }}{{ else }}{{ $labels.namespace }}{{ end }}'
           severity: warning
       - alert: DiskRunsOutOfSpace
         annotations:
@@ -1645,6 +1837,8 @@ spec:
           by(job,instance) + sum(vm_data_size_bytes) by(job,instance))) > 0.8
         for: 30m
         labels:
+          k8s_namespace_name: '{{ if $labels.k8s_namespace_name }}{{ $labels.k8s_namespace_name
+            }}{{ else }}{{ $labels.namespace }}{{ end }}'
           severity: critical
       - alert: RequestErrorsToAPI
         annotations:
@@ -1657,6 +1851,8 @@ spec:
         expr: increase(vm_http_request_errors_total[5m]) > 0
         for: 15m
         labels:
+          k8s_namespace_name: '{{ if $labels.k8s_namespace_name }}{{ $labels.k8s_namespace_name
+            }}{{ else }}{{ $labels.namespace }}{{ end }}'
           severity: warning
       - alert: TooHighChurnRate
         annotations:
@@ -1672,6 +1868,8 @@ spec:
           by(instance)) > 0.1
         for: 15m
         labels:
+          k8s_namespace_name: '{{ if $labels.k8s_namespace_name }}{{ $labels.k8s_namespace_name
+            }}{{ else }}{{ $labels.namespace }}{{ end }}'
           severity: warning
       - alert: TooHighChurnRate24h
         annotations:
@@ -1687,6 +1885,8 @@ spec:
           by(instance) * 6)
         for: 15m
         labels:
+          k8s_namespace_name: '{{ if $labels.k8s_namespace_name }}{{ $labels.k8s_namespace_name
+            }}{{ else }}{{ $labels.namespace }}{{ end }}'
           severity: warning
       - alert: TooHighSlowInsertsRate
         annotations:
@@ -1701,6 +1901,8 @@ spec:
           by(instance)) > 0.05
         for: 15m
         labels:
+          k8s_namespace_name: '{{ if $labels.k8s_namespace_name }}{{ $labels.k8s_namespace_name
+            }}{{ else }}{{ $labels.namespace }}{{ end }}'
           severity: warning
       - alert: MetadataCacheUtilizationIsTooHigh
         annotations:
@@ -1716,6 +1918,8 @@ spec:
           > 0.95
         for: 15m
         labels:
+          k8s_namespace_name: '{{ if $labels.k8s_namespace_name }}{{ $labels.k8s_namespace_name
+            }}{{ else }}{{ $labels.namespace }}{{ end }}'
           severity: warning
       - alert: MetricNameStatsCacheUtilizationIsTooHigh
         annotations:
@@ -1734,6 +1938,8 @@ spec:
           > 0.95
         for: 15m
         labels:
+          k8s_namespace_name: '{{ if $labels.k8s_namespace_name }}{{ $labels.k8s_namespace_name
+            }}{{ else }}{{ $labels.namespace }}{{ end }}'
           severity: warning
       - alert: IndexDBRecordsDrop
         annotations:
@@ -1746,6 +1952,8 @@ spec:
             $labels.reason }}.
         expr: increase(vm_indexdb_items_dropped_total[5m]) > 0
         labels:
+          k8s_namespace_name: '{{ if $labels.k8s_namespace_name }}{{ $labels.k8s_namespace_name
+            }}{{ else }}{{ $labels.namespace }}{{ end }}'
           severity: critical
       - alert: TooManyTSIDMisses
         annotations:
@@ -1759,4 +1967,6 @@ spec:
         expr: increase(vm_missing_tsids_for_metric_id_total[5m]) > 0
         for: 15m
         labels:
+          k8s_namespace_name: '{{ if $labels.k8s_namespace_name }}{{ $labels.k8s_namespace_name
+            }}{{ else }}{{ $labels.namespace }}{{ end }}'
           severity: critical

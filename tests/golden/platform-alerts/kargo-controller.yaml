@@ -28,6 +28,7 @@ spec:
             kargo_stage_condition{type="Ready", reason="LastPromotionErrored"} == 0
           for: 15m
           labels:
+            k8s_namespace_name: '{{ $labels.namespace }}'
             severity: critical
           annotations:
             summary: "Kargo Stage {{ $labels.namespace }}/{{ $labels.stage }} has not recovered from a promotion error"
@@ -53,6 +54,7 @@ spec:
             and on (k8s_cluster_name, namespace, stage) kargo_stage_condition{type="Ready", reason="LastPromotionErrored"} == 0
           for: 15m
           labels:
+            k8s_namespace_name: '{{ $labels.namespace }}'
             severity: critical
           annotations:
             summary: "Kargo Stage {{ $labels.namespace }}/{{ $labels.stage }} has an errored Promotion and has not recovered"
@@ -115,7 +117,7 @@ spec:
         # arriving.
         - alert: KargoControllerReconcileErrors
           expr: >-
-            sum by (k8s_cluster_name, controller) (
+            sum by (k8s_cluster_name, k8s_namespace_name, controller) (
               increase(controller_runtime_reconcile_errors_total{job="kargo-controller-metrics"}[15m])
             ) > 0
           for: 15m
@@ -136,7 +138,7 @@ spec:
         # the controller is slower than the changes arriving, or stuck.
         - alert: KargoControllerWorkqueueStuck
           expr: >-
-            max by (k8s_cluster_name, name) (workqueue_depth{job="kargo-controller-metrics"}) > 0
+            max by (k8s_cluster_name, k8s_namespace_name, name) (workqueue_depth{job="kargo-controller-metrics"}) > 0
           for: 30m
           labels:
             severity: warning

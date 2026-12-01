@@ -193,7 +193,7 @@ func TestPackKeysAreThePinnedGroups(t *testing.T) {
 	var have []string
 
 	for k := range v.Groups.Upstream {
-		if k != "enabled" && k != "alertmanagerNamespace" {
+		if k != "enabled" && k != "alertmanagerNamespace" && k != "workloadIdentity" {
 			have = append(have, k)
 		}
 	}
@@ -420,6 +420,28 @@ func TestRenderedPackKeepsUpstreamIdentities(t *testing.T) {
 	}
 
 	require.NotNil(t, churn)
+	// The two labels the chart adds (#522, #523): the namespace label, kept
+	// where the result has it and filled from `namespace` otherwise, on
+	// every alert; the workload identity on the vendored workload alerts.
+	assert.Equal(t, `{{ if $labels.k8s_namespace_name }}{{ $labels.k8s_namespace_name }}{{ else }}{{ $labels.namespace }}{{ end }}`,
+		churn.Labels["k8s_namespace_name"])
+	for _, o := range r.byName {
+		for _, g := range o.Spec.Groups {
+			for _, rule := range g.Rules {
+				if rule.Alert == "" {
+					continue
+				}
+				assert.Containsf(t, rule.Labels, "k8s_namespace_name", "%s / %s", g.Name, rule.Alert)
+				switch rule.Alert {
+				case "KubePodCrashLooping", "KubePodNotReady", "KubeDeploymentReplicasMismatch", "KubeDeploymentRolloutStuck":
+					assert.Equalf(t, "WorkloadUnhealthy", rule.Labels["alert_family"], rule.Alert)
+					assert.Containsf(t, rule.Expr, "workload_kind", rule.Alert)
+				default:
+					assert.NotContainsf(t, rule.Labels, "alert_family", "%s / %s", g.Name, rule.Alert)
+				}
+			}
+		}
+	}
 	assert.Contains(t, churn.Expr, "* 6)")
 	assert.Equal(t, "warning", churn.Labels["severity"], "an override of expr keeps upstream's labels")
 

@@ -673,7 +673,35 @@ missing identity label never widens the rule.
 `EnvoyRoute5xxRatioHigh`/`Critical` and
 `EnvoyRouteP99LatencyHigh`/`Critical` (per `envoy_cluster_name`), and
 `CertificateExpiringSoon`/`CertificateExpiryCritical` (per
-`exported_namespace/name`). A rule of your own opts in by setting both on
+`exported_namespace/name`).
+
+One family spans several alert names: `WorkloadUnhealthy` (#523), with
+`alert_resource` `<namespace>/<workload_kind>/<workload>`, is on every alert
+about one workload failing: `DeploymentNoAvailableReplicas` (critical),
+`ContainerRestartingOften`, `ContainerRestartingSlowly`,
+`ContainerOOMKilled` and `ContainerProcessOOMKilled`, and the vendored `KubePodCrashLooping`,
+`KubePodNotReady`, `KubeDeploymentReplicasMismatch` and
+`KubeDeploymentRolloutStuck` (`groups.upstream.workloadIdentity`, on by
+default). The pod rules resolve their pod's workload through
+`kube_pod_owner` and `kube_replicaset_owner` (and carry `workload_kind` and
+`workload`); a pod whose owner is unknown still alerts, without
+`alert_resource`, and is never paired. So a crash-looping single-replica
+Deployment pages once, and its warnings that come after the page are held
+back by it; a warning raised before the critical (`ContainerRestartingOften`
+fires on the restart count alone, before `DeploymentNoAvailableReplicas`'
+`for`) is delivered once. A Deployment with one bad pod among healthy ones
+has no critical, so its warnings are delivered; a critical about workload A
+never holds back workload B's. To get ONE notification per workload instead
+of one per alert name, group the family by its identity:
+
+```yaml
+notifications:
+  groupByRoutes:
+    - match: {alert_family: WorkloadUnhealthy}
+      groupBy: [alert_family, alert_resource, k8s_cluster_name, k8s_namespace_name]
+```
+
+A rule of your own opts in by setting both on
 each severity of the pair; build `alert_resource` so it renders empty when
 a part is missing (`{{ if and $labels.a $labels.b }}{{ $labels.a }}/{{
 $labels.b }}{{ end }}`), since `"/"` would be a non-empty identity shared
@@ -689,7 +717,10 @@ nothing anywhere saying so. It is easy to hit: an estate whose alerts
 carry `namespace` rather than `k8s_namespace_name` hits it on every
 alert, and a rule that aggregates `by (namespace, …)` drops
 `k8s_namespace_name` from its own alerts even on an estate that stamps
-it.
+it. (`platform-alerts` sets it on every alert about a namespaced object
+since #522, from the object's namespace: see `namespaceLabel` in
+docs/reference.md. A rule of your own that aggregates must keep it in its
+`by (...)` or set it.)
 
 **The guard (0.11.0, on by default).** `inhibit.requireLabels: true`
 renders a source matcher `<label> =~ ".+"` for every `equal` label (and

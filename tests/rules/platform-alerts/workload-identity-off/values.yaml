@@ -1,0 +1,14 @@
+# #523: `groups.upstream.workloadIdentity: false` renders the vendored workload
+# rules as upstream wrote them (only the namespace label is filled).
+stores:
+  - name: metrics
+    rowsMetric: example_rows_inserted_total
+    selector: 'job="metrics"'
+groups:
+  restarts:
+    enabled: true
+  workloadAbsent:
+    enabled: true
+  upstream:
+    enabled: true
+    workloadIdentity: false

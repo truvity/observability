@@ -50,6 +50,7 @@ tests:
         severity: warning
         k8s_cluster_name: a
         namespace: backup
+        k8s_namespace_name: backup
         job_name: daily-1
       exp_annotations:
         description: 'The newest Job of this CronJob has failed (its Failed condition is True: retries exhausted or deadline exceeded). If it is a backup, treat the last successful run as the real recovery point until a later run succeeds.'
@@ -192,6 +193,7 @@ tests:
         severity: warning
         k8s_cluster_name: a
         namespace: backup
+        k8s_namespace_name: backup
         job_name: daily-1
       exp_annotations:
         description: 'The newest Job of this CronJob has failed (its Failed condition is True: retries exhausted or deadline exceeded). If it is a backup, treat the last successful run as the real recovery point until a later run succeeds.'
@@ -232,6 +234,7 @@ tests:
         severity: warning
         k8s_cluster_name: a
         namespace: backup
+        k8s_namespace_name: backup
         job_name: daily-1
       exp_annotations:
         description: 'The newest Job of this CronJob has failed (its Failed condition is True: retries exhausted or deadline exceeded). If it is a backup, treat the last successful run as the real recovery point until a later run succeeds.'

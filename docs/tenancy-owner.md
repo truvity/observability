@@ -125,6 +125,12 @@ the label. Roll it out with the routes that use it.
   fields and cannot stamp per namespace, so those lines carry no `owner`;
   filter them by namespace. Logs and spans that arrive through the OTLP
   gateway do carry it.
+- An alert about an object a controller reports from ANOTHER namespace
+  (a cert-manager Certificate, an ExternalSecret, an Envoy route, an ARC
+  scale set): the series carry the controller's `owner`, not the object's,
+  so `platform-alerts` does not keep it on those alerts (#522). They carry
+  the object's namespace in `k8s_namespace_name`, and `ownerFill` derives
+  the object's owner from it; without the fill they carry no `owner`.
 - Alerts whose rule does not keep the label: any rule you write that
   aggregates must add `owner` to its `by (...)`, or turn on
   `notifications.ownerFill` (above) to fill it at the alerter. Rules with no

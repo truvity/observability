@@ -25,10 +25,11 @@ func TestARCRunnersAlertsRenderTheirExpressions(t *testing.T) {
 		"ARCRunnerStuckDetectionsHigh": {
 			`sum by (` + c + `, namespace) (increase(runner_watchdog_stuck_detections_total[1h])) > 10`, "5m", "info"},
 		"ARCJobsWaiting": {
-			`max by (` + c + `, pod, name) (gha_assigned_jobs) - max by (` + c + `, pod, name) (gha_running_jobs) > 0`, "5m", "warning"},
+			`max by (` + c + `, exported_namespace, pod, name) (gha_assigned_jobs)` +
+				` - max by (` + c + `, exported_namespace, pod, name) (gha_running_jobs) > 0`, "5m", "warning"},
 		"ARCJobStartupSlow": {
-			`histogram_quantile(0.95, sum by (` + c + `, pod, le) (increase(gha_job_startup_duration_seconds_bucket[30m]))) > 300` +
-				` and sum by (` + c + `, pod) (increase(gha_job_startup_duration_seconds_count[30m])) >= 3`, "10m", "warning"},
+			`histogram_quantile(0.95, sum by (` + c + `, k8s_namespace_name, pod, le) (increase(gha_job_startup_duration_seconds_bucket[30m]))) > 300` +
+				` and sum by (` + c + `, k8s_namespace_name, pod) (increase(gha_job_startup_duration_seconds_count[30m])) >= 3`, "10m", "warning"},
 	}
 
 	got := map[string]bool{}

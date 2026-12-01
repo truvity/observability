@@ -29,6 +29,7 @@ spec:
             max by (k8s_cluster_name, namespace, job) (up{namespace=~"ack-.*"}) == 0
           for: 5m
           labels:
+            k8s_namespace_name: '{{ $labels.namespace }}'
             severity: critical
           annotations:
             summary: "No replica of the ACK controller {{ $labels.job }} has answered its scrape for 5m"
@@ -53,6 +54,7 @@ spec:
             (max by (k8s_cluster_name, namespace, job) (up{namespace=~"ack-.*"}) == 0)
           for: 5m
           labels:
+            k8s_namespace_name: '{{ $labels.namespace }}'
             severity: warning
           annotations:
             summary: "The ACK controller pod {{ $labels.pod }} in {{ $labels.namespace }} has not answered its scrape for 5m"
@@ -97,6 +99,7 @@ spec:
             ) > 0
           for: 15m
           labels:
+            k8s_namespace_name: '{{ $labels.namespace }}'
             severity: warning
           annotations:
             summary: "ACK controller {{ $labels.namespace }} keeps failing to reconcile {{ $labels.controller }}"
@@ -129,6 +132,7 @@ spec:
             ) == 1
           for: 30m
           labels:
+            k8s_namespace_name: '{{ $labels.namespace }}'
             severity: critical
           annotations:
             summary: "ACK {{ $labels.customresource_kind }} {{ $labels.namespace }}/{{ $labels.name }} is in a terminal state"
@@ -174,6 +178,7 @@ spec:
             ) > 0
           for: 1m
           labels:
+            k8s_namespace_name: '{{ $labels.namespace }}'
             severity: warning
           annotations:
             summary: "ACK controller {{ $labels.namespace }} panicked while reconciling {{ $labels.controller }}"

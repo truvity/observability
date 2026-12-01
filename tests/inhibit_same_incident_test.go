@@ -185,6 +185,49 @@ var sameIncidentCases = []struct {
 		source: alert("severity", "critical", "alert_family", "NodeMemoryPressure", "alert_resource", "node-a"),
 		target: alert("severity", "warning", "alert_family", "NodeMemoryPressure", "alert_resource", "node-a"),
 	},
+	// #523: one crash-looping Deployment. The workload's critical and the
+	// pod and Deployment warnings about it share WorkloadUnhealthy and
+	// <namespace>/<kind>/<workload>, label sets as platform-alerts and the
+	// vendored pack send them (tests/rules/platform-alerts/workload-identity).
+	{
+		name: "#523 the Deployment critical holds back a pod warning of the same workload",
+		source: alert("alertname", "DeploymentNoAvailableReplicas", "severity", "critical", "k8s_cluster_name", "repro",
+			"k8s_namespace_name", "team-a", "namespace", "team-a", "deployment", "web", "workload_kind", "Deployment", "workload", "web",
+			"alert_family", "WorkloadUnhealthy", "alert_resource", "team-a/Deployment/web"),
+		target: alert("alertname", "KubePodCrashLooping", "severity", "warning", "k8s_cluster_name", "repro",
+			"k8s_namespace_name", "team-a", "namespace", "team-a", "pod", "web-7f4d8c4c6f-wmq64", "container", "web",
+			"workload_kind", "Deployment", "workload", "web", "alert_family", "WorkloadUnhealthy", "alert_resource", "team-a/Deployment/web"),
+		inhibits: true,
+	},
+	{
+		name: "#523 the Deployment critical holds back its rollout warning",
+		source: alert("alertname", "DeploymentNoAvailableReplicas", "severity", "critical", "k8s_cluster_name", "repro",
+			"alert_family", "WorkloadUnhealthy", "alert_resource", "team-a/Deployment/web"),
+		target: alert("alertname", "KubeDeploymentReplicasMismatch", "severity", "warning", "k8s_cluster_name", "repro",
+			"alert_family", "WorkloadUnhealthy", "alert_resource", "team-a/Deployment/web"),
+		inhibits: true,
+	},
+	{
+		name: "#523 workload A's critical never holds back workload B's warning in the same namespace",
+		source: alert("alertname", "DeploymentNoAvailableReplicas", "severity", "critical", "k8s_cluster_name", "repro",
+			"k8s_namespace_name", "team-a", "alert_family", "WorkloadUnhealthy", "alert_resource", "team-a/Deployment/web"),
+		target: alert("alertname", "ContainerRestartingOften", "severity", "warning", "k8s_cluster_name", "repro",
+			"k8s_namespace_name", "team-a", "alert_family", "WorkloadUnhealthy", "alert_resource", "team-a/Deployment/api"),
+	},
+	{
+		name: "#523 a pod warning whose workload is unknown is never held back",
+		source: alert("alertname", "DeploymentNoAvailableReplicas", "severity", "critical", "k8s_cluster_name", "repro",
+			"k8s_namespace_name", "team-a", "alert_family", "WorkloadUnhealthy", "alert_resource", "team-a/Deployment/web"),
+		target: alert("alertname", "ContainerRestartingOften", "severity", "warning", "k8s_cluster_name", "repro",
+			"k8s_namespace_name", "team-a", "pod", "web-7f4d8c4c6f-wmq64", "alert_family", "WorkloadUnhealthy"),
+	},
+	{
+		name: "#523 the same workload name in another cluster",
+		source: alert("severity", "critical", "k8s_cluster_name", "one",
+			"alert_family", "WorkloadUnhealthy", "alert_resource", "team-a/Deployment/web"),
+		target: alert("severity", "warning", "k8s_cluster_name", "two",
+			"alert_family", "WorkloadUnhealthy", "alert_resource", "team-a/Deployment/web"),
+	},
 	{
 		name:   "no labels but severity on either",
 		source: alert("severity", "critical"),
@@ -347,7 +390,7 @@ func TestPlatformAlertsPairsShareIdentity(t *testing.T) {
 			}
 		}
 	}
-	for _, f := range []string{"NodeMemoryPressure", "EnvoyRoute5xxRatio", "EnvoyRouteP99Latency", "CertificateExpiry"} {
+	for _, f := range []string{"NodeMemoryPressure", "EnvoyRoute5xxRatio", "EnvoyRouteP99Latency", "CertificateExpiry", "WorkloadUnhealthy"} {
 		assert.True(t, families[f], "no golden renders the %s pair", f)
 	}
 }

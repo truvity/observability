@@ -1,0 +1,15 @@
+# #522 with `ownerLabel`: an alert about an object a controller reports
+# (cert-manager here) must not keep the CONTROLLER's owner, which its series
+# carry, so observability-alerting's ownerFill can derive the object's owner
+# from k8s_namespace_name. An alert over the object's own series
+# (kube-state-metrics) keeps the series' owner, which is the object's.
+ownerLabel: owner
+stores:
+  - name: metrics
+    rowsMetric: example_rows_inserted_total
+    selector: 'job="metrics"'
+groups:
+  restarts:
+    enabled: true
+  certificates:
+    enabled: true

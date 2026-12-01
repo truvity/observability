@@ -106,6 +106,14 @@ func TestOwnerFillRelabeling(t *testing.T) {
 				{"first non-empty label decides", map[string]string{"k8s_namespace_name": "kube-system", "namespace": "checkout"}, "platform"},
 				{"a present owner is never overwritten", map[string]string{"k8s_namespace_name": "checkout", "owner": "trustform"}, "trustform"},
 				{"a present owner on a namespace-less alert is kept", map[string]string{"owner": "finttech"}, "finttech"},
+				// #522: a cert-manager Certificate alert as platform-alerts
+				// sends it now — the object's namespace in k8s_namespace_name
+				// and no owner kept from the controller's series — is filled
+				// with the OBJECT's owner. Before, it carried only
+				// exported_namespace, which the fill does not read.
+				{"#522 certificate alert gets its object's owner",
+					map[string]string{"k8s_namespace_name": "checkout", "exported_namespace": "checkout", "name": "web-tls"}, "acme"},
+				{"#522 before: exported_namespace alone is not read", map[string]string{"exported_namespace": "checkout", "name": "web-tls"}, "platform"},
 			}
 			for _, c := range cases {
 				t.Run(c.name, func(t *testing.T) {
