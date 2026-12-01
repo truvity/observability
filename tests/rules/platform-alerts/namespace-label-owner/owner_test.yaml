@@ -1,0 +1,28 @@
+rule_files:
+- rules.yaml
+evaluation_interval: 1m
+tests:
+- name: '#522 acceptance: with ownerLabel, an alert names the object owner, never the controller one'
+  interval: 1m
+  input_series:
+  - series: certmanager_certificate_expiration_timestamp_seconds{k8s_cluster_name="repro",k8s_namespace_name="cert-manager",owner="platform",job="cert-manager",namespace="cert-manager",pod="cert-manager-0",exported_namespace="checkout",name="web-tls"}
+    values: 946857600x30
+  - series: kube_pod_container_status_restarts_total{k8s_cluster_name="repro",k8s_namespace_name="checkout",owner="acme",job="kube-state-metrics",instance="10.244.1.3:8080",namespace="checkout",pod="web-0",container="web"}
+    values: 0+1x30
+  alert_rule_test:
+  - eval_time: 25m
+    groupname: platform-alerts.certificates
+    alertname: CertificateExpiryCritical
+    exp_alerts:
+    - exp_labels: {severity: critical, k8s_cluster_name: repro, k8s_namespace_name: checkout, exported_namespace: checkout, name: web-tls, alert_family: CertificateExpiry, alert_resource: checkout/web-tls}
+      exp_annotations:
+        summary: Certificate checkout/web-tls expires in 1d 23h 35m 0s without having been renewed
+        description: Less than 10% of its renewal window, and less than 3 days, are left before this certificate expires (or it has expired). Whatever serves it will start failing TLS handshakes.
+  - eval_time: 25m
+    groupname: platform-alerts.restarts
+    alertname: ContainerRestartingOften
+    exp_alerts:
+    - exp_labels: {severity: warning, k8s_cluster_name: repro, k8s_namespace_name: checkout, owner: acme, namespace: checkout, pod: web-0, container: web, alert_family: WorkloadUnhealthy}
+      exp_annotations:
+        summary: Container checkout/web-0/web restarted more than 5 times in 1h
+        description: A restart rate this high that is not a crash loop yet (the upstream crash-loop alert needs the container to be waiting in back-off at the moment it evaluates) still means the container cannot stay up.

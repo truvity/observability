@@ -34,11 +34,11 @@ spec:
         # lists none, the lookback alone decides.
         - alert: NATSBrokerDown
           expr: >-
-            (max by (k8s_cluster_name, pod) (up{job="nats/nats"}) == 0)
+            (max by (k8s_cluster_name, k8s_namespace_name, pod) (up{job="nats/nats"}) == 0)
             or
-            ((group by (k8s_cluster_name, pod) (max_over_time(up{job="nats/nats"}[1h])) unless on (k8s_cluster_name, pod) group by (k8s_cluster_name, pod) (up{job="nats/nats"})) and on (k8s_cluster_name, pod) group by (k8s_cluster_name, pod) (kube_pod_info{namespace="nats"}))
+            ((group by (k8s_cluster_name, k8s_namespace_name, pod) (max_over_time(up{job="nats/nats"}[1h])) unless on (k8s_cluster_name, pod) group by (k8s_cluster_name, pod) (up{job="nats/nats"})) and on (k8s_cluster_name, pod) group by (k8s_cluster_name, pod) (kube_pod_info{namespace="nats"}))
             or
-            ((group by (k8s_cluster_name, pod) (max_over_time(up{job="nats/nats"}[1h])) unless on (k8s_cluster_name, pod) group by (k8s_cluster_name, pod) (up{job="nats/nats"})) unless on (k8s_cluster_name) group by (k8s_cluster_name) (kube_pod_info{namespace="nats"}))
+            ((group by (k8s_cluster_name, k8s_namespace_name, pod) (max_over_time(up{job="nats/nats"}[1h])) unless on (k8s_cluster_name, pod) group by (k8s_cluster_name, pod) (up{job="nats/nats"})) unless on (k8s_cluster_name) group by (k8s_cluster_name) (kube_pod_info{namespace="nats"}))
           for: 5m
           labels:
             severity: critical
@@ -63,12 +63,12 @@ spec:
         # count well below it, while a single re-dialled route does not.
         - alert: NATSClusterRoutesMissing
           expr: >-
-            max by (k8s_cluster_name, pod) (nats_varz_routes{job="nats/nats"})
+            max by (k8s_cluster_name, k8s_namespace_name, pod) (nats_varz_routes{job="nats/nats"})
             <
             (
-              max by (k8s_cluster_name, pod) (nats_varz_jetstream_meta_cluster_size{job="nats/nats"} - 1)
+              max by (k8s_cluster_name, k8s_namespace_name, pod) (nats_varz_jetstream_meta_cluster_size{job="nats/nats"} - 1)
               *
-              max by (k8s_cluster_name, pod) (nats_varz_cluster_pool_size{job="nats/nats"})
+              max by (k8s_cluster_name, k8s_namespace_name, pod) (nats_varz_cluster_pool_size{job="nats/nats"})
             )
           for: 10m
           labels:
@@ -91,9 +91,9 @@ spec:
         # created or changed, and JetStream API calls fail.
         - alert: NATSJetStreamNoMetaLeader
           expr: >-
-            max by (k8s_cluster_name, pod) (nats_server_total_streams{job="nats/nats", meta_leader=""})
+            max by (k8s_cluster_name, k8s_namespace_name, pod) (nats_server_total_streams{job="nats/nats", meta_leader=""})
             or
-            max by (k8s_cluster_name, pod) (nats_varz_jetstream_meta_leader{job="nats/nats", value=""})
+            max by (k8s_cluster_name, k8s_namespace_name, pod) (nats_varz_jetstream_meta_leader{job="nats/nats", value=""})
           for: 5m
           labels:
             severity: critical
@@ -114,7 +114,7 @@ spec:
         # serves no consumers.
         - alert: NATSStreamNoLeader
           expr: >-
-            max by (k8s_cluster_name, account, stream_name) (nats_stream_total_messages{job="nats/nats", stream_leader=""})
+            max by (k8s_cluster_name, k8s_namespace_name, account, stream_name) (nats_stream_total_messages{job="nats/nats", stream_leader=""})
           for: 5m
           labels:
             severity: critical
@@ -137,7 +137,7 @@ spec:
         # higher at the end than at the start.
         - alert: NATSConsumerBacklogGrowing
           expr: >-
-            max by (k8s_cluster_name, account, stream_name, consumer_name) (
+            max by (k8s_cluster_name, k8s_namespace_name, account, stream_name, consumer_name) (
               (delta(nats_consumer_num_pending{job="nats/nats"}[15m]) > 0)
               and
               (min_over_time(nats_consumer_num_pending{job="nats/nats"}[15m]) > 100)
@@ -181,7 +181,7 @@ spec:
         - alert: NATSConsumerStalled
           expr: >-
             (
-              max by (k8s_cluster_name, account, stream_name, consumer_name) (
+              max by (k8s_cluster_name, k8s_namespace_name, account, stream_name, consumer_name) (
                 min_over_time(nats_consumer_num_pending{job="nats/nats", consumer_name!~"nightly-.*"}[30m])
                 +
                 min_over_time(nats_consumer_num_ack_pending{job="nats/nats", consumer_name!~"nightly-.*"}[30m])
@@ -189,7 +189,7 @@ spec:
             )
             and on (k8s_cluster_name, account, stream_name, consumer_name)
             (
-              max by (k8s_cluster_name, account, stream_name, consumer_name) (
+              max by (k8s_cluster_name, k8s_namespace_name, account, stream_name, consumer_name) (
                 delta(nats_consumer_ack_floor_consumer_seq{job="nats/nats", consumer_name!~"nightly-.*"}[30m])
               ) <= 0
             )
@@ -215,7 +215,7 @@ spec:
         # anything (`increase` also rides out a restart's reset).
         - alert: NATSSlowConsumers
           expr: >-
-            max by (k8s_cluster_name, pod) (increase(nats_varz_slow_consumers{job="nats/nats"}[10m])) > 0
+            max by (k8s_cluster_name, k8s_namespace_name, pod) (increase(nats_varz_slow_consumers{job="nats/nats"}[10m])) > 0
           for: 5m
           labels:
             severity: warning
@@ -236,9 +236,9 @@ spec:
         # A zero limit is filtered out rather than divided by.
         - alert: NATSJetStreamStorageHigh
           expr: >-
-            max by (k8s_cluster_name, pod) (nats_varz_jetstream_stats_storage{job="nats/nats"})
+            max by (k8s_cluster_name, k8s_namespace_name, pod) (nats_varz_jetstream_stats_storage{job="nats/nats"})
             /
-            (max by (k8s_cluster_name, pod) (nats_varz_jetstream_config_max_storage{job="nats/nats"}) > 0)
+            (max by (k8s_cluster_name, k8s_namespace_name, pod) (nats_varz_jetstream_config_max_storage{job="nats/nats"}) > 0)
             > 0.8
           for: 15m
           labels:
@@ -261,9 +261,9 @@ spec:
         # is never alerted on.
         - alert: NATSMemoryNearLimit
           expr: >-
-            max by (k8s_cluster_name, pod) (container_memory_working_set_bytes{namespace="nats", container="nats"})
+            max by (k8s_cluster_name, k8s_namespace_name, pod) (container_memory_working_set_bytes{namespace="nats", container="nats"})
             /
-            max by (k8s_cluster_name, pod) (kube_pod_container_resource_limits{namespace="nats", container="nats", resource="memory"})
+            max by (k8s_cluster_name, k8s_namespace_name, pod) (kube_pod_container_resource_limits{namespace="nats", container="nats", resource="memory"})
             > 0.9
           for: 10m
           labels:

@@ -32,6 +32,7 @@ spec:
             max by (k8s_cluster_name, namespace, job) (up{namespace="external-secrets", job=~"external-secrets-webhook.*"}) == 0
           for: 5m
           labels:
+            k8s_namespace_name: '{{ $labels.namespace }}'
             severity: critical
           annotations:
             summary: "No replica of the External Secrets webhook {{ $labels.job }} has answered its scrape for 5m"
@@ -61,6 +62,7 @@ spec:
             (max by (k8s_cluster_name, namespace, job) (up{namespace="external-secrets", job=~"external-secrets-webhook.*"}) == 1)
           for: 5m
           labels:
+            k8s_namespace_name: '{{ $labels.namespace }}'
             severity: warning
           annotations:
             summary: "The External Secrets webhook pod {{ $labels.pod }} has not answered its scrape for 5m"
@@ -110,6 +112,7 @@ spec:
             ) == 1
           for: 15m
           labels:
+            k8s_namespace_name: '{{ $labels.exported_namespace }}'
             severity: warning
           annotations:
             summary: "ExternalSecret {{ $labels.exported_namespace }}/{{ $labels.name }} has not been Ready for 15m"
@@ -130,6 +133,7 @@ spec:
             ) == 1
           for: 10m
           labels:
+            k8s_namespace_name: '{{ $labels.exported_namespace }}'
             severity: warning
           annotations:
             summary: "SecretStore {{ $labels.exported_namespace }}/{{ $labels.name }} has not been Ready for 10m"
@@ -163,7 +167,7 @@ spec:
         # arriving.
         - alert: ESOReconcileErrors
           expr: >-
-            sum by (k8s_cluster_name, controller) (
+            sum by (k8s_cluster_name, k8s_namespace_name, controller) (
               increase(controller_runtime_reconcile_errors_total{namespace="external-secrets"}[15m])
             ) > 0
           for: 15m
@@ -184,7 +188,7 @@ spec:
         # the errors must keep arriving for `for`.
         - alert: ESOProviderAPIErrors
           expr: >-
-            sum by (k8s_cluster_name, provider) (
+            sum by (k8s_cluster_name, k8s_namespace_name, provider) (
               increase(externalsecret_provider_api_calls_count{status="error"}[10m])
             ) > 0
           for: 10m
@@ -201,7 +205,7 @@ spec:
         # A work queue that does not drain.
         - alert: ESOWorkqueueStuck
           expr: >-
-            max by (k8s_cluster_name, name) (workqueue_depth{namespace="external-secrets"}) > 0
+            max by (k8s_cluster_name, k8s_namespace_name, name) (workqueue_depth{namespace="external-secrets"}) > 0
           for: 30m
           labels:
             severity: warning

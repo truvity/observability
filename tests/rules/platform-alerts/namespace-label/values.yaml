@@ -1,0 +1,26 @@
+# #522: every alert about a namespaced object carries k8s_namespace_name =
+# the object's namespace, whichever label its source reports it in
+# (`namespace`, `exported_namespace`, inside an Envoy route cluster name),
+# and cluster-scoped alerts carry none. The groups are the issue's
+# (restarts, workloadAbsent, certificates) plus the other source shapes.
+stores:
+  - name: metrics
+    rowsMetric: example_rows_inserted_total
+    selector: 'job="metrics"'
+groups:
+  restarts:
+    enabled: true
+  workloadAbsent:
+    enabled: true
+  certificates:
+    enabled: true
+  eso:
+    enabled: true
+  envoyRoutes:
+    enabled: true
+  arcRunners:
+    enabled: true
+  nodeMemoryPressure:
+    enabled: true
+  upstream:
+    enabled: true

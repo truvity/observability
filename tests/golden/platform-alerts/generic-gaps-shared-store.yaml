@@ -53,6 +53,7 @@ spec:
                 kube_cronjob_spec_suspend{namespace=~"^(platform|product-a)$"}
               ) == 1
           labels:
+            k8s_namespace_name: '{{ $labels.namespace }}'
             severity: critical
           annotations:
             summary: "CronJob {{ $labels.namespace }}/{{ $labels.cronjob }} has not succeeded within 26h"
@@ -117,6 +118,7 @@ spec:
               )
             ) == 1
           labels:
+            k8s_namespace_name: '{{ $labels.namespace }}'
             severity: warning
           annotations:
             summary: "Job {{ $labels.namespace }}/{{ $labels.job_name }} failed"
@@ -147,6 +149,9 @@ spec:
           labels:
             alert_family: EnvoyRoute5xxRatio
             alert_resource: '{{ $labels.envoy_cluster_name }}'
+            k8s_namespace_name: '{{ if match "^[a-z]+route/[^/]+/.+$" $labels.envoy_cluster_name
+              }}{{ reReplaceAll "^[a-z]+route/([^/]+)/.+$" "$1" $labels.envoy_cluster_name }}{{
+              end }}'
             severity: warning
           annotations:
             summary: "Route {{ $labels.envoy_cluster_name }} returns more than 0.05 5xx"
@@ -165,6 +170,9 @@ spec:
           labels:
             alert_family: EnvoyRoute5xxRatio
             alert_resource: '{{ $labels.envoy_cluster_name }}'
+            k8s_namespace_name: '{{ if match "^[a-z]+route/[^/]+/.+$" $labels.envoy_cluster_name
+              }}{{ reReplaceAll "^[a-z]+route/([^/]+)/.+$" "$1" $labels.envoy_cluster_name }}{{
+              end }}'
             severity: critical
           annotations:
             summary: "Route {{ $labels.envoy_cluster_name }} returns more than 0.25 5xx"
@@ -182,6 +190,9 @@ spec:
           labels:
             alert_family: EnvoyRouteP99Latency
             alert_resource: '{{ $labels.envoy_cluster_name }}'
+            k8s_namespace_name: '{{ if match "^[a-z]+route/[^/]+/.+$" $labels.envoy_cluster_name
+              }}{{ reReplaceAll "^[a-z]+route/([^/]+)/.+$" "$1" $labels.envoy_cluster_name }}{{
+              end }}'
             severity: warning
           annotations:
             summary: "Route {{ $labels.envoy_cluster_name }} p99 latency is above 2000ms"
@@ -197,6 +208,9 @@ spec:
           labels:
             alert_family: EnvoyRouteP99Latency
             alert_resource: '{{ $labels.envoy_cluster_name }}'
+            k8s_namespace_name: '{{ if match "^[a-z]+route/[^/]+/.+$" $labels.envoy_cluster_name
+              }}{{ reReplaceAll "^[a-z]+route/([^/]+)/.+$" "$1" $labels.envoy_cluster_name }}{{
+              end }}'
             severity: critical
           annotations:
             summary: "Route {{ $labels.envoy_cluster_name }} p99 latency is above 10000ms"
@@ -220,6 +234,7 @@ spec:
             sum by (k8s_cluster_name, namespace, pod, envoy_cluster_name) (increase(envoy_cluster_upstream_cx_connect_fail{job=~"envoy-gateway-system/envoy-proxy", envoy_cluster_name=~"(http|tls|grpc|tcp)route/.*"}[5m])) > 3
           for: 5m
           labels:
+            k8s_namespace_name: '{{ $labels.namespace }}'
             severity: warning
           annotations:
             summary: "Gateway pod {{ $labels.pod }} cannot connect to backend {{ $labels.envoy_cluster_name }}"
@@ -243,6 +258,7 @@ spec:
             sum by (k8s_cluster_name, namespace, pod, envoy_cluster_name) (increase(envoy_cluster_outlier_detection_ejections_enforced_total{job=~"envoy-gateway-system/envoy-proxy", envoy_cluster_name=~"(http|tls|grpc|tcp)route/.*"}[10m])) > 0
           for: 10m
           labels:
+            k8s_namespace_name: '{{ $labels.namespace }}'
             severity: warning
           annotations:
             summary: "Gateway pod {{ $labels.pod }} keeps ejecting endpoints of {{ $labels.envoy_cluster_name }}"
@@ -267,6 +283,7 @@ spec:
             and on (k8s_cluster_name, namespace, pod, container)
             max by (k8s_cluster_name, namespace, pod, container) (increase(kube_pod_container_status_restarts_total{namespace=~".*", container="envoy"}[15m])) > 0
           labels:
+            k8s_namespace_name: '{{ $labels.namespace }}'
             severity: warning
           annotations:
             summary: "Envoy proxy {{ $labels.namespace }}/{{ $labels.pod }} crashed (exit {{ $value }})"
@@ -308,6 +325,7 @@ spec:
             alert_family: CertificateExpiry
             alert_resource: '{{ if and $labels.exported_namespace $labels.name }}{{ $labels.exported_namespace
               }}/{{ $labels.name }}{{ end }}'
+            k8s_namespace_name: '{{ $labels.exported_namespace }}'
             severity: warning
           annotations:
             summary: "Certificate {{ $labels.exported_namespace }}/{{ $labels.name }} is overdue for renewal and expires in {{ $value | humanizeDuration }}"
@@ -330,6 +348,7 @@ spec:
             alert_family: CertificateExpiry
             alert_resource: '{{ if and $labels.exported_namespace $labels.name }}{{ $labels.exported_namespace
               }}/{{ $labels.name }}{{ end }}'
+            k8s_namespace_name: '{{ $labels.exported_namespace }}'
             severity: critical
           annotations:
             summary: "Certificate {{ $labels.exported_namespace }}/{{ $labels.name }} expires in {{ $value | humanizeDuration }} without having been renewed"
@@ -344,6 +363,7 @@ spec:
             max by (k8s_cluster_name, exported_namespace, name) (certmanager_certificate_ready_status{exported_namespace=~"^(platform)$", condition="True"}) == 0
           for: 15m
           labels:
+            k8s_namespace_name: '{{ $labels.exported_namespace }}'
             severity: warning
           annotations:
             summary: "Certificate {{ $labels.exported_namespace }}/{{ $labels.name }} has not been Ready for 15m"
@@ -360,10 +380,13 @@ spec:
         # fire forever on a container that was killed once last week.
         - alert: ContainerOOMKilled
           expr: >-
-            max by (k8s_cluster_name, namespace, pod, container) (kube_pod_container_status_last_terminated_reason{namespace=~"^(product-a)$", reason="OOMKilled"} == 1)
-            and on (k8s_cluster_name, namespace, pod, container)
-            max by (k8s_cluster_name, namespace, pod, container) (increase(kube_pod_container_status_restarts_total{namespace=~"^(product-a)$"}[15m])) > 0
+            (max by (k8s_cluster_name, namespace, pod, container) (kube_pod_container_status_last_terminated_reason{namespace=~"^(product-a)$", reason="OOMKilled"} == 1) and on (k8s_cluster_name, namespace, pod, container) max by (k8s_cluster_name, namespace, pod, container) (increase(kube_pod_container_status_restarts_total{namespace=~"^(product-a)$"}[15m])) > 0) * on (k8s_cluster_name, namespace, pod) group_left(workload_kind, workload) topk by (k8s_cluster_name, namespace, pod) (1, max by (k8s_cluster_name, namespace, pod, workload_kind, workload) (label_replace(label_replace(kube_pod_owner{owner_kind!~"ReplicaSet|<none>|", owner_name!~"<none>|"}, "workload_kind", "$1", "owner_kind", "(.+)"), "workload", "$1", "owner_name", "(.+)") or label_replace(label_replace(max by (k8s_cluster_name, namespace, pod, replicaset) (label_replace(kube_pod_owner{owner_kind="ReplicaSet", owner_name!~"<none>|"}, "replicaset", "$1", "owner_name", "(.+)")) * on (k8s_cluster_name, namespace, replicaset) group_left(owner_kind, owner_name) topk by (k8s_cluster_name, namespace, replicaset) (1, max by (k8s_cluster_name, namespace, replicaset, owner_kind, owner_name) (kube_replicaset_owner{owner_kind!~"<none>|", owner_name!~"<none>|"})), "workload_kind", "$1", "owner_kind", "(.+)"), "workload", "$1", "owner_name", "(.+)"))) or on (k8s_cluster_name, namespace, pod) (max by (k8s_cluster_name, namespace, pod, container) (kube_pod_container_status_last_terminated_reason{namespace=~"^(product-a)$", reason="OOMKilled"} == 1) and on (k8s_cluster_name, namespace, pod, container) max by (k8s_cluster_name, namespace, pod, container) (increase(kube_pod_container_status_restarts_total{namespace=~"^(product-a)$"}[15m])) > 0)
           labels:
+            alert_family: WorkloadUnhealthy
+            alert_resource: '{{ if and $labels.namespace $labels.workload_kind $labels.workload
+              }}{{ $labels.namespace }}/{{ $labels.workload_kind }}/{{ $labels.workload }}{{ end
+              }}'
+            k8s_namespace_name: '{{ $labels.namespace }}'
             severity: warning
           annotations:
             summary: "Container {{ $labels.namespace }}/{{ $labels.pod }}/{{ $labels.container }} was OOM-killed"
@@ -387,15 +410,14 @@ spec:
         # cgroups (`container=""`) and the pause container are left out.
         - alert: ContainerProcessOOMKilled
           expr: >-
-            max by (k8s_cluster_name, namespace, pod, container) (increase(container_oom_events_total{namespace=~"^(product-a)$", container!="", container!="POD"}[15m])) > 0
-            unless on (k8s_cluster_name, namespace, pod, container)
-            (
-              max by (k8s_cluster_name, namespace, pod, container) (kube_pod_container_status_last_terminated_reason{namespace=~"^(product-a)$", reason="OOMKilled"} == 1)
-              and on (k8s_cluster_name, namespace, pod, container)
-              max by (k8s_cluster_name, namespace, pod, container) (increase(kube_pod_container_status_restarts_total{namespace=~"^(product-a)$"}[15m])) > 0
-            )
+            (max by (k8s_cluster_name, namespace, pod, container) (increase(container_oom_events_total{namespace=~"^(product-a)$", container!="", container!="POD"}[15m])) > 0 unless on (k8s_cluster_name, namespace, pod, container) (max by (k8s_cluster_name, namespace, pod, container) (kube_pod_container_status_last_terminated_reason{namespace=~"^(product-a)$", reason="OOMKilled"} == 1) and on (k8s_cluster_name, namespace, pod, container) max by (k8s_cluster_name, namespace, pod, container) (increase(kube_pod_container_status_restarts_total{namespace=~"^(product-a)$"}[15m])) > 0)) * on (k8s_cluster_name, namespace, pod) group_left(workload_kind, workload) topk by (k8s_cluster_name, namespace, pod) (1, max by (k8s_cluster_name, namespace, pod, workload_kind, workload) (label_replace(label_replace(kube_pod_owner{owner_kind!~"ReplicaSet|<none>|", owner_name!~"<none>|"}, "workload_kind", "$1", "owner_kind", "(.+)"), "workload", "$1", "owner_name", "(.+)") or label_replace(label_replace(max by (k8s_cluster_name, namespace, pod, replicaset) (label_replace(kube_pod_owner{owner_kind="ReplicaSet", owner_name!~"<none>|"}, "replicaset", "$1", "owner_name", "(.+)")) * on (k8s_cluster_name, namespace, replicaset) group_left(owner_kind, owner_name) topk by (k8s_cluster_name, namespace, replicaset) (1, max by (k8s_cluster_name, namespace, replicaset, owner_kind, owner_name) (kube_replicaset_owner{owner_kind!~"<none>|", owner_name!~"<none>|"})), "workload_kind", "$1", "owner_kind", "(.+)"), "workload", "$1", "owner_name", "(.+)"))) or on (k8s_cluster_name, namespace, pod) (max by (k8s_cluster_name, namespace, pod, container) (increase(container_oom_events_total{namespace=~"^(product-a)$", container!="", container!="POD"}[15m])) > 0 unless on (k8s_cluster_name, namespace, pod, container) (max by (k8s_cluster_name, namespace, pod, container) (kube_pod_container_status_last_terminated_reason{namespace=~"^(product-a)$", reason="OOMKilled"} == 1) and on (k8s_cluster_name, namespace, pod, container) max by (k8s_cluster_name, namespace, pod, container) (increase(kube_pod_container_status_restarts_total{namespace=~"^(product-a)$"}[15m])) > 0))
           for: 2m
           labels:
+            alert_family: WorkloadUnhealthy
+            alert_resource: '{{ if and $labels.namespace $labels.workload_kind $labels.workload
+              }}{{ $labels.namespace }}/{{ $labels.workload_kind }}/{{ $labels.workload }}{{ end
+              }}'
+            k8s_namespace_name: '{{ $labels.namespace }}'
             severity: warning
           annotations:
             summary: "A process in container {{ $labels.namespace }}/{{ $labels.pod }}/{{ $labels.container }} was OOM-killed"
@@ -409,8 +431,13 @@ spec:
             runbook_url: "https://runbooks.example.com/ContainerProcessOOMKilled"
         - alert: ContainerRestartingOften
           expr: >-
-            max by (k8s_cluster_name, namespace, pod, container) (increase(kube_pod_container_status_restarts_total{namespace=~"^(product-a)$"}[1h])) > 5
+            (max by (k8s_cluster_name, namespace, pod, container) (increase(kube_pod_container_status_restarts_total{namespace=~"^(product-a)$"}[1h])) > 5) * on (k8s_cluster_name, namespace, pod) group_left(workload_kind, workload) topk by (k8s_cluster_name, namespace, pod) (1, max by (k8s_cluster_name, namespace, pod, workload_kind, workload) (label_replace(label_replace(kube_pod_owner{owner_kind!~"ReplicaSet|<none>|", owner_name!~"<none>|"}, "workload_kind", "$1", "owner_kind", "(.+)"), "workload", "$1", "owner_name", "(.+)") or label_replace(label_replace(max by (k8s_cluster_name, namespace, pod, replicaset) (label_replace(kube_pod_owner{owner_kind="ReplicaSet", owner_name!~"<none>|"}, "replicaset", "$1", "owner_name", "(.+)")) * on (k8s_cluster_name, namespace, replicaset) group_left(owner_kind, owner_name) topk by (k8s_cluster_name, namespace, replicaset) (1, max by (k8s_cluster_name, namespace, replicaset, owner_kind, owner_name) (kube_replicaset_owner{owner_kind!~"<none>|", owner_name!~"<none>|"})), "workload_kind", "$1", "owner_kind", "(.+)"), "workload", "$1", "owner_name", "(.+)"))) or on (k8s_cluster_name, namespace, pod) (max by (k8s_cluster_name, namespace, pod, container) (increase(kube_pod_container_status_restarts_total{namespace=~"^(product-a)$"}[1h])) > 5)
           labels:
+            alert_family: WorkloadUnhealthy
+            alert_resource: '{{ if and $labels.namespace $labels.workload_kind $labels.workload
+              }}{{ $labels.namespace }}/{{ $labels.workload_kind }}/{{ $labels.workload }}{{ end
+              }}'
+            k8s_namespace_name: '{{ $labels.namespace }}'
             severity: warning
           annotations:
             summary: "Container {{ $labels.namespace }}/{{ $labels.pod }}/{{ $labels.container }} restarted more than 5 times in 1h"
@@ -437,9 +464,14 @@ spec:
         # so the alert can come up to one sub-window later than before.
         - alert: ContainerRestartingSlowly
           expr: >-
-            count_over_time((max by (k8s_cluster_name, namespace, pod, container) (increase(kube_pod_container_status_restarts_total{namespace=~"^(product-a)$", namespace!~"arc-.*|ci-.*"}[30m])) > 0)[6h:30m]) > 3
+            (count_over_time((max by (k8s_cluster_name, namespace, pod, container) (increase(kube_pod_container_status_restarts_total{namespace=~"^(product-a)$", namespace!~"arc-.*|ci-.*"}[30m])) > 0)[6h:30m]) > 3) * on (k8s_cluster_name, namespace, pod) group_left(workload_kind, workload) topk by (k8s_cluster_name, namespace, pod) (1, max by (k8s_cluster_name, namespace, pod, workload_kind, workload) (label_replace(label_replace(kube_pod_owner{owner_kind!~"ReplicaSet|<none>|", owner_name!~"<none>|"}, "workload_kind", "$1", "owner_kind", "(.+)"), "workload", "$1", "owner_name", "(.+)") or label_replace(label_replace(max by (k8s_cluster_name, namespace, pod, replicaset) (label_replace(kube_pod_owner{owner_kind="ReplicaSet", owner_name!~"<none>|"}, "replicaset", "$1", "owner_name", "(.+)")) * on (k8s_cluster_name, namespace, replicaset) group_left(owner_kind, owner_name) topk by (k8s_cluster_name, namespace, replicaset) (1, max by (k8s_cluster_name, namespace, replicaset, owner_kind, owner_name) (kube_replicaset_owner{owner_kind!~"<none>|", owner_name!~"<none>|"})), "workload_kind", "$1", "owner_kind", "(.+)"), "workload", "$1", "owner_name", "(.+)"))) or on (k8s_cluster_name, namespace, pod) (count_over_time((max by (k8s_cluster_name, namespace, pod, container) (increase(kube_pod_container_status_restarts_total{namespace=~"^(product-a)$", namespace!~"arc-.*|ci-.*"}[30m])) > 0)[6h:30m]) > 3)
           for: 15m
           labels:
+            alert_family: WorkloadUnhealthy
+            alert_resource: '{{ if and $labels.namespace $labels.workload_kind $labels.workload
+              }}{{ $labels.namespace }}/{{ $labels.workload_kind }}/{{ $labels.workload }}{{ end
+              }}'
+            k8s_namespace_name: '{{ $labels.namespace }}'
             severity: warning
           annotations:
             summary: "Container {{ $labels.namespace }}/{{ $labels.pod }}/{{ $labels.container }} restarted in more than 3 separate 30m periods within 6h"
@@ -457,11 +489,14 @@ spec:
         # workload gone, from a failed rollout, a quota, or a scale-down.
         - alert: DeploymentNoAvailableReplicas
           expr: >-
-            max by (k8s_cluster_name, namespace, deployment) (kube_deployment_status_replicas_available{namespace=~"^(product-a|product-b)$"}) == 0
-            and on (k8s_cluster_name, namespace, deployment)
-            max by (k8s_cluster_name, namespace, deployment) (kube_deployment_spec_replicas{namespace=~"^(product-a|product-b)$"}) > 0
+            label_replace(label_replace((max by (k8s_cluster_name, namespace, deployment) (kube_deployment_status_replicas_available{namespace=~"^(product-a|product-b)$"}) == 0 and on (k8s_cluster_name, namespace, deployment) max by (k8s_cluster_name, namespace, deployment) (kube_deployment_spec_replicas{namespace=~"^(product-a|product-b)$"}) > 0), "workload_kind", "Deployment", "deployment", ".+"), "workload", "$1", "deployment", "(.+)")
           for: 10m
           labels:
+            alert_family: WorkloadUnhealthy
+            alert_resource: '{{ if and $labels.namespace $labels.workload_kind $labels.workload
+              }}{{ $labels.namespace }}/{{ $labels.workload_kind }}/{{ $labels.workload }}{{ end
+              }}'
+            k8s_namespace_name: '{{ $labels.namespace }}'
             severity: critical
           annotations:
             summary: "Deployment {{ $labels.namespace }}/{{ $labels.deployment }} has no available replicas for 10m"

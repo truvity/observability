@@ -53,6 +53,7 @@ spec:
                 kube_cronjob_spec_suspend{namespace=~".*"}
               ) == 1
           labels:
+            k8s_namespace_name: '{{ $labels.namespace }}'
             severity: critical
           annotations:
             summary: "CronJob {{ $labels.namespace }}/{{ $labels.cronjob }} has not succeeded within 26h"
@@ -116,6 +117,7 @@ spec:
               )
             ) == 1
           labels:
+            k8s_namespace_name: '{{ $labels.namespace }}'
             severity: warning
           annotations:
             summary: "Job {{ $labels.namespace }}/{{ $labels.job_name }} failed"
@@ -199,6 +201,7 @@ spec:
             )
           for: 5m
           labels:
+            k8s_namespace_name: '{{ $labels.namespace }}'
             severity: critical
           annotations:
             summary: "PVC {{ $labels.namespace }}/{{ $labels.persistentvolumeclaim }} is mounted on a filesystem far smaller than it claimed"
@@ -227,6 +230,7 @@ spec:
             )
           for: 1h
           labels:
+            k8s_namespace_name: '{{ $labels.namespace }}'
             severity: warning
           annotations:
             summary: "PVC {{ $labels.namespace }}/{{ $labels.persistentvolumeclaim }} has been {{ $labels.condition }} for 1h"
@@ -249,6 +253,7 @@ spec:
             )
           for: 15m
           labels:
+            k8s_namespace_name: '{{ $labels.namespace }}'
             severity: warning
           annotations:
             summary: "PVC {{ $labels.namespace }}/{{ $labels.persistentvolumeclaim }} cannot be expanded ({{ $labels.condition }})"

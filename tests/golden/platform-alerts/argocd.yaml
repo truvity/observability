@@ -25,7 +25,7 @@ spec:
         # last failure.
         - alert: ArgoCDAppSyncFailed
           expr: >-
-            sum by (k8s_cluster_name, name, project, dest_server, phase) (
+            sum by (k8s_cluster_name, k8s_namespace_name, name, project, dest_server, phase) (
               increase_pure(argocd_app_sync_total{job=~"argocd-.*-metrics", phase=~"Failed|Error"}[10m])
             ) > 0
           for: 1m
@@ -49,7 +49,7 @@ spec:
         # Degraded when its resources time out.
         - alert: ArgoCDAppUnhealthy
           expr: >-
-            max by (k8s_cluster_name, name, project, dest_server, health_status) (
+            max by (k8s_cluster_name, k8s_namespace_name, name, project, dest_server, health_status) (
               argocd_app_info{job=~"argocd-.*-metrics", health_status=~"Degraded|Missing|Unknown"}
             )
           for: 15m
@@ -71,7 +71,7 @@ spec:
         # long, or switch the rule off with `outOfSync.enabled: false`.
         - alert: ArgoCDAppOutOfSync
           expr: >-
-            max by (k8s_cluster_name, name, project, dest_server) (
+            max by (k8s_cluster_name, k8s_namespace_name, name, project, dest_server) (
               argocd_app_info{job=~"argocd-.*-metrics", sync_status="OutOfSync"}
             )
           for: 30m
@@ -93,7 +93,7 @@ spec:
         # none of the app-level alerts can say so.
         - alert: ArgoCDClusterConnectionLost
           expr: >-
-            min by (k8s_cluster_name, server) (argocd_cluster_connection_status{job=~"argocd-.*-metrics"}) < 1
+            min by (k8s_cluster_name, k8s_namespace_name, server) (argocd_cluster_connection_status{job=~"argocd-.*-metrics"}) < 1
           for: 5m
           labels:
             severity: critical
@@ -115,7 +115,7 @@ spec:
         # unreachable fails on every attempt.
         - alert: ArgoCDGitFetchFailing
           expr: >-
-            sum by (k8s_cluster_name, repo) (
+            sum by (k8s_cluster_name, k8s_namespace_name, repo) (
               increase_pure(argocd_git_fetch_fail_total{job=~"argocd-.*-metrics"}[10m])
             ) >= 3
           for: 5m

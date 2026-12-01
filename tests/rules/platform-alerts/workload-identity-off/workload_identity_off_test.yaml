@@ -1,0 +1,21 @@
+rule_files:
+- rules.yaml
+evaluation_interval: 1m
+tests:
+- name: '#523: workloadIdentity false leaves the vendored crash-loop rule as upstream wrote it'
+  interval: 1m
+  input_series:
+  - series: kube_pod_owner{k8s_cluster_name="repro",k8s_namespace_name="team-a",job="kube-state-metrics",instance="ksm-a",namespace="team-a",pod="web-1",owner_kind="StatefulSet",owner_name="web",owner_is_controller="true"}
+    values: 1x30
+  - series: kube_pod_container_status_waiting_reason{k8s_cluster_name="repro",k8s_namespace_name="team-a",job="kube-state-metrics",instance="ksm-a",namespace="team-a",pod="web-1",container="web",reason="CrashLoopBackOff"}
+    values: 1x30
+  alert_rule_test:
+  - eval_time: 25m
+    groupname: kubernetes-apps
+    alertname: KubePodCrashLooping
+    exp_alerts:
+    - exp_labels: {severity: warning, k8s_cluster_name: repro, k8s_namespace_name: team-a, job: kube-state-metrics, instance: ksm-a, namespace: team-a, pod: web-1, container: web, reason: CrashLoopBackOff}
+      exp_annotations:
+        summary: Pod is crash looping.
+        description: 'Pod team-a/web-1 (web) is in waiting state (reason: "CrashLoopBackOff") on cluster repro.'
+        runbook_url: https://runbooks.prometheus-operator.dev/runbooks/kubernetes/kubepodcrashlooping

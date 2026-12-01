@@ -30,6 +30,7 @@ tests:
         customresource_kind: Bucket
         namespace: app
         name: b1
+        k8s_namespace_name: app
       exp_annotations:
         summary: ACK Bucket app/b1 is in a terminal state
         description: 'The Bucket b1 in app has carried the condition ACK.Terminal=True for 15m: its controller will not retry it until its spec changes. Read the condition''s message (`kubectl -n app get Bucket b1 -o yaml`), fix the spec or the AWS side it names, or delete the object. This alert resolves when the condition clears or the object is deleted.'
@@ -54,6 +55,7 @@ tests:
         customresource_kind: Bucket
         namespace: app
         name: b1
+        k8s_namespace_name: app
       exp_annotations:
         summary: ACK Bucket app/b1 is in a terminal state
         description: 'The Bucket b1 in app has carried the condition ACK.Terminal=True for 15m: its controller will not retry it until its spec changes. Read the condition''s message (`kubectl -n app get Bucket b1 -o yaml`), fix the spec or the AWS side it names, or delete the object. This alert resolves when the condition clears or the object is deleted.'
@@ -64,6 +66,7 @@ tests:
         customresource_kind: Bucket
         namespace: app
         name: b2
+        k8s_namespace_name: app
       exp_annotations:
         summary: ACK Bucket app/b2 is in a terminal state
         description: 'The Bucket b2 in app has carried the condition ACK.Terminal=True for 15m: its controller will not retry it until its spec changes. Read the condition''s message (`kubectl -n app get Bucket b2 -o yaml`), fix the spec or the AWS side it names, or delete the object. This alert resolves when the condition clears or the object is deleted.'
@@ -78,6 +81,7 @@ tests:
         customresource_kind: Bucket
         namespace: app
         name: b1
+        k8s_namespace_name: app
       exp_annotations:
         summary: ACK Bucket app/b1 is in a terminal state
         description: 'The Bucket b1 in app has carried the condition ACK.Terminal=True for 15m: its controller will not retry it until its spec changes. Read the condition''s message (`kubectl -n app get Bucket b1 -o yaml`), fix the spec or the AWS side it names, or delete the object. This alert resolves when the condition clears or the object is deleted.'
@@ -110,6 +114,7 @@ tests:
         customresource_kind: Role
         namespace: app
         name: r1
+        k8s_namespace_name: app
       exp_annotations:
         summary: ACK Role app/r1 is in a terminal state
         description: 'The Role r1 in app has carried the condition ACK.Terminal=True for 15m: its controller will not retry it until its spec changes. Read the condition''s message (`kubectl -n app get Role r1 -o yaml`), fix the spec or the AWS side it names, or delete the object. This alert resolves when the condition clears or the object is deleted.'

@@ -33,6 +33,9 @@ spec:
           labels:
             alert_family: EnvoyRoute5xxRatio
             alert_resource: '{{ $labels.envoy_cluster_name }}'
+            k8s_namespace_name: '{{ if match "^[a-z]+route/[^/]+/.+$" $labels.envoy_cluster_name
+              }}{{ reReplaceAll "^[a-z]+route/([^/]+)/.+$" "$1" $labels.envoy_cluster_name }}{{
+              end }}'
             severity: warning
           annotations:
             summary: "Route {{ $labels.envoy_cluster_name }} returns more than 0.05 5xx"
@@ -51,6 +54,9 @@ spec:
           labels:
             alert_family: EnvoyRoute5xxRatio
             alert_resource: '{{ $labels.envoy_cluster_name }}'
+            k8s_namespace_name: '{{ if match "^[a-z]+route/[^/]+/.+$" $labels.envoy_cluster_name
+              }}{{ reReplaceAll "^[a-z]+route/([^/]+)/.+$" "$1" $labels.envoy_cluster_name }}{{
+              end }}'
             severity: critical
           annotations:
             summary: "Route {{ $labels.envoy_cluster_name }} returns more than 0.25 5xx"
@@ -68,6 +74,9 @@ spec:
           labels:
             alert_family: EnvoyRouteP99Latency
             alert_resource: '{{ $labels.envoy_cluster_name }}'
+            k8s_namespace_name: '{{ if match "^[a-z]+route/[^/]+/.+$" $labels.envoy_cluster_name
+              }}{{ reReplaceAll "^[a-z]+route/([^/]+)/.+$" "$1" $labels.envoy_cluster_name }}{{
+              end }}'
             severity: warning
           annotations:
             summary: "Route {{ $labels.envoy_cluster_name }} p99 latency is above 2000ms"
@@ -83,6 +92,9 @@ spec:
           labels:
             alert_family: EnvoyRouteP99Latency
             alert_resource: '{{ $labels.envoy_cluster_name }}'
+            k8s_namespace_name: '{{ if match "^[a-z]+route/[^/]+/.+$" $labels.envoy_cluster_name
+              }}{{ reReplaceAll "^[a-z]+route/([^/]+)/.+$" "$1" $labels.envoy_cluster_name }}{{
+              end }}'
             severity: critical
           annotations:
             summary: "Route {{ $labels.envoy_cluster_name }} p99 latency is above 10000ms"
@@ -101,6 +113,9 @@ spec:
             min by (k8s_cluster_name, envoy_cluster_name) (envoy_cluster_membership_healthy{job=~"envoy-gateway-system/envoy-proxy", envoy_cluster_name=~"tlsroute/builders/builder-.*"}) == 0
           for: 3m
           labels:
+            k8s_namespace_name: '{{ if match "^[a-z]+route/[^/]+/.+$" $labels.envoy_cluster_name
+              }}{{ reReplaceAll "^[a-z]+route/([^/]+)/.+$" "$1" $labels.envoy_cluster_name }}{{
+              end }}'
             severity: critical
           annotations:
             summary: "Envoy cluster {{ $labels.envoy_cluster_name }} has no healthy member"
@@ -126,6 +141,7 @@ spec:
             sum by (k8s_cluster_name, namespace, pod, envoy_cluster_name) (increase(envoy_cluster_upstream_cx_connect_fail{job=~"envoy-gateway-system/envoy-proxy", envoy_cluster_name=~"(http|tls|grpc|tcp)route/.*"}[5m])) > 3
           for: 5m
           labels:
+            k8s_namespace_name: '{{ $labels.namespace }}'
             severity: warning
           annotations:
             summary: "Gateway pod {{ $labels.pod }} cannot connect to backend {{ $labels.envoy_cluster_name }}"
@@ -149,6 +165,7 @@ spec:
             sum by (k8s_cluster_name, namespace, pod, envoy_cluster_name) (increase(envoy_cluster_outlier_detection_ejections_enforced_total{job=~"envoy-gateway-system/envoy-proxy", envoy_cluster_name=~"(http|tls|grpc|tcp)route/.*"}[10m])) > 0
           for: 10m
           labels:
+            k8s_namespace_name: '{{ $labels.namespace }}'
             severity: warning
           annotations:
             summary: "Gateway pod {{ $labels.pod }} keeps ejecting endpoints of {{ $labels.envoy_cluster_name }}"
@@ -173,6 +190,7 @@ spec:
             and on (k8s_cluster_name, namespace, pod, container)
             max by (k8s_cluster_name, namespace, pod, container) (increase(kube_pod_container_status_restarts_total{namespace=~".*", container="envoy"}[15m])) > 0
           labels:
+            k8s_namespace_name: '{{ $labels.namespace }}'
             severity: warning
           annotations:
             summary: "Envoy proxy {{ $labels.namespace }}/{{ $labels.pod }} crashed (exit {{ $value }})"

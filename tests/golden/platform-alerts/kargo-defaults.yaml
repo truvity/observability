@@ -28,6 +28,7 @@ spec:
             kargo_stage_condition{type="Ready", reason="LastPromotionErrored"} == 0
           for: 15m
           labels:
+            k8s_namespace_name: '{{ $labels.namespace }}'
             severity: critical
           annotations:
             summary: "Kargo Stage {{ $labels.namespace }}/{{ $labels.stage }} has not recovered from a promotion error"
@@ -52,6 +53,7 @@ spec:
             and on (k8s_cluster_name, namespace, stage) kargo_stage_condition{type="Ready", reason="LastPromotionErrored"} == 0
           for: 15m
           labels:
+            k8s_namespace_name: '{{ $labels.namespace }}'
             severity: critical
           annotations:
             summary: "Kargo Stage {{ $labels.namespace }}/{{ $labels.stage }} has an errored Promotion and has not recovered"

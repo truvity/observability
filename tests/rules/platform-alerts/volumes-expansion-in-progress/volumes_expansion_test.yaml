@@ -81,6 +81,7 @@ tests:
         namespace: app
         persistentvolumeclaim: data
         condition: Resizing
+        k8s_namespace_name: app
       exp_annotations:
         summary: PVC app/data has been Resizing for 1h
         description: The claim's expansion has not completed within 1h. Resizing is the storage provider growing the volume, FileSystemResizePending the kubelet growing the filesystem of a mounted volume. Read the claim's events (`kubectl -n app describe pvc data`); a provider can refuse a second modification for hours (EBS allows one per volume in six hours).
@@ -106,6 +107,7 @@ tests:
         namespace: app
         persistentvolumeclaim: data
         condition: FileSystemResizePending
+        k8s_namespace_name: app
       exp_annotations:
         summary: PVC app/data has been FileSystemResizePending for 1h
         description: The claim's expansion has not completed within 1h. Resizing is the storage provider growing the volume, FileSystemResizePending the kubelet growing the filesystem of a mounted volume. Read the claim's events (`kubectl -n app describe pvc data`); a provider can refuse a second modification for hours (EBS allows one per volume in six hours).
@@ -133,6 +135,7 @@ tests:
         namespace: app
         persistentvolumeclaim: data
         condition: ControllerResizeError
+        k8s_namespace_name: app
       exp_annotations:
         summary: PVC app/data cannot be expanded (ControllerResizeError)
         description: The claim carries ControllerResizeError, so its expansion failed and the volume keeps its old size. Read the condition's message and the claim's events (`kubectl -n app describe pvc data`); fix the cause, or lower the request back to a size the provider accepts.
@@ -156,6 +159,7 @@ tests:
         namespace: app
         persistentvolumeclaim: data
         node: n1
+        k8s_namespace_name: app
       exp_annotations:
         description: The mounted filesystem is under 0.5 of the claim. The volume is probably not mounted at all and the pod is writing to the node's root filesystem. Data written since it started is not on the volume.
         summary: PVC app/data is mounted on a filesystem far smaller than it claimed

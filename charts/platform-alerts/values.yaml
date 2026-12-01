@@ -69,7 +69,27 @@ absentLookback: 1d
 # keep every label of their left side. The store rules (WritePathDead,
 # StoreApproachingReadOnly) are about a store, not a namespace, and carry
 # no owner: put `owner` in `commonLabels` for them if the estate wants one.
+#
+# A rule whose object sits in another namespace than the controller that
+# reports it (cert-manager Certificates, External Secrets, Envoy routes,
+# ARC scale sets) does NOT keep the series' owner: those series carry the
+# controller's owner, not the object's. Pair this with observability-
+# alerting `notifications.ownerFill`, which derives the owner from
+# `namespaceLabel` below, the object's namespace.
 ownerLabel: ""
+
+# -- The label every alert about a namespaced object carries the object's
+# namespace in: what observability-alerting routes (`routes[].match`),
+# groups (`groupBy`), titles and links read. A rule that aggregates keeps
+# only the labels of its `by (...)`, and a controller's own series carry
+# the controller's namespace, so each rule sets this label from the
+# OBJECT's namespace (`namespace`, `exported_namespace`, or the route's
+# namespace inside an Envoy cluster name) as a vmalert label template. An
+# alert whose object namespace is unknown, and the cluster-scoped ones
+# (nodes, NodeClaims, stores), carry none. The vendored pack's alerts get
+# it filled from `namespace` where the rule did not keep it. Empty leaves
+# it off every rule.
+namespaceLabel: k8s_namespace_name
 
 # -- Only consider objects in namespaces matching this regular expression.
 # `.*` is every namespace; an estate that runs these rules for the platform
@@ -1382,6 +1402,19 @@ groups:
     # `alertmanager.rules` group is scoped to (the sync job used the
     # stack's own). Empty is this release's namespace.
     alertmanagerNamespace: ""
+    # -- The workload incident identity on the vendored workload alerts
+    # (`KubePodCrashLooping`, `KubePodNotReady`,
+    # `KubeDeploymentReplicasMismatch`, `KubeDeploymentRolloutStuck`):
+    # `alert_family: WorkloadUnhealthy` and `alert_resource:
+    # <namespace>/<workload_kind>/<workload>`, plus the `workload_kind` and
+    # `workload` labels (the pod rules resolve their pod's owner through
+    # `kube_pod_owner` and `kube_replicaset_owner`). The same identity
+    # platform-alerts' own `restarts` and `workloadAbsent` rules carry, so
+    # `DeploymentNoAvailableReplicas` holds back these warnings of the same
+    # workload (observability-alerting's same-incident inhibit rule). A
+    # rule `override` that sets `alert_family` itself is left alone.
+    # `false` renders those rules as upstream wrote them.
+    workloadIdentity: true
     "alertmanager.rules": {enabled: true, exclude: [], override: {}}
     "general.rules": {enabled: true, exclude: [], override: {}}
     "k8s.rules.container_cpu_limits": {enabled: true, exclude: [], override: {}}

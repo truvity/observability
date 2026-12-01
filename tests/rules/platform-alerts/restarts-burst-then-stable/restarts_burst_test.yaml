@@ -50,7 +50,7 @@ tests:
     groupname: platform-alerts.restarts
     alertname: ContainerRestartingSlowly
     exp_alerts:
-    - exp_labels: {severity: warning, k8s_cluster_name: repro, namespace: team-b, pod: api, container: api}
+    - exp_labels: {severity: warning, k8s_cluster_name: repro, namespace: team-b, pod: api, container: api, k8s_namespace_name: team-b, alert_family: WorkloadUnhealthy}
       exp_annotations:
         summary: Container team-b/api/api restarted in more than 3 separate 30m periods within 6h
         description: The container keeps dying and coming back, slowly enough that the crash-loop alerts never fire. Check `kubectl logs --previous` and the last termination reason and exit code of the container.
@@ -76,7 +76,7 @@ tests:
     groupname: platform-alerts.restarts
     alertname: ContainerRestartingSlowly
     exp_alerts:
-    - exp_labels: {severity: warning, k8s_cluster_name: repro, namespace: team-b, pod: api, container: api}
+    - exp_labels: {severity: warning, k8s_cluster_name: repro, namespace: team-b, pod: api, container: api, k8s_namespace_name: team-b, alert_family: WorkloadUnhealthy}
       exp_annotations:
         summary: Container team-b/api/api restarted in more than 3 separate 30m periods within 6h
         description: The container keeps dying and coming back, slowly enough that the crash-loop alerts never fire. Check `kubectl logs --previous` and the last termination reason and exit code of the container.

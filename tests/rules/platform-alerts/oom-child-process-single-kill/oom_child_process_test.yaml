@@ -23,7 +23,7 @@ tests:
     groupname: platform-alerts.restarts
     alertname: ContainerProcessOOMKilled
     exp_alerts:
-    - exp_labels: {severity: warning, k8s_cluster_name: repro, namespace: team-a, pod: worker-pool, container: worker-pool}
+    - exp_labels: {severity: warning, k8s_cluster_name: repro, namespace: team-a, pod: worker-pool, container: worker-pool, k8s_namespace_name: team-a, alert_family: WorkloadUnhealthy}
       exp_annotations:
         summary: A process in container team-a/worker-pool/worker-pool was OOM-killed
         description: 'The kernel OOM-killed a process in this container within the last 15m and the container kept running (no restart): a child process, such as a worker, hit the container''s memory limit. The main process survived, so the work that process was doing is lost while the pod looks healthy. Raise the memory limit or reduce the workers'' memory; the node''s kernel log names the killed process.'
@@ -60,7 +60,7 @@ tests:
     groupname: platform-alerts.restarts
     alertname: ContainerOOMKilled
     exp_alerts:
-    - exp_labels: {severity: warning, k8s_cluster_name: repro, namespace: team-a, pod: api, container: api}
+    - exp_labels: {severity: warning, k8s_cluster_name: repro, namespace: team-a, pod: api, container: api, k8s_namespace_name: team-a, alert_family: WorkloadUnhealthy}
       exp_annotations:
         summary: Container team-a/api/api was OOM-killed
         description: 'The container restarted within the last 15m and its last termination reason is OOMKilled: its memory limit is too low or it leaks.'

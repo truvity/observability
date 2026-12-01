@@ -90,6 +90,11 @@
       "pattern": "^([a-zA-Z_][a-zA-Z0-9_]*)?$",
       "description": "The label naming the cluster on a shared metrics store; matched in every join. Empty disables it."
     },
+    "namespaceLabel": {
+      "type": "string",
+      "pattern": "^([a-zA-Z_][a-zA-Z0-9_]*)?$",
+      "description": "The label an alert about a namespaced object carries the object's namespace in (routes, groupBy and links read it), set per rule from the object's namespace. Empty leaves it off."
+    },
     "ownerLabel": {
       "type": "string",
       "pattern": "^([a-zA-Z_][a-zA-Z0-9_]*)?$",
@@ -746,6 +751,7 @@
           "properties": {
             "enabled": { "type": "boolean", "description": "Render the vendored upstream rule groups. Default false." },
             "alertmanagerNamespace": { "type": "string", "description": "Namespace of the Alertmanager the vendored alertmanager.rules group is scoped to; empty is the release namespace." },
+            "workloadIdentity": { "type": "boolean", "description": "Default true: the vendored workload alerts (KubePodCrashLooping, KubePodNotReady, KubeDeploymentReplicasMismatch, KubeDeploymentRolloutStuck) carry the WorkloadUnhealthy incident identity (alert_family, alert_resource, workload_kind, workload). false renders them as upstream wrote them." },
             "alertmanager.rules": { "$ref": "#/definitions/upstreamGroup" },
             "general.rules": { "$ref": "#/definitions/upstreamGroup" },
             "k8s.rules.container_cpu_limits": { "$ref": "#/definitions/upstreamGroup" },

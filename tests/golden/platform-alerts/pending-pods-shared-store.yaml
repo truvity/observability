@@ -31,6 +31,7 @@ spec:
             )
           for: 15m
           labels:
+            k8s_namespace_name: '{{ $labels.namespace }}'
             severity: critical
             team: platform
           annotations:

@@ -127,6 +127,35 @@ on it would add nothing but a way to fail.
 {{- $b := $c -}}
 {{- if .Values.ownerLabel -}}{{- $b = printf "%s%s, " $c .Values.ownerLabel -}}{{- end -}}
 {{- /*
+`namespaceLabel` (default `k8s_namespace_name`; #522): the label the
+Alertmanager routes, groups and links on. A rule about an object another
+component reports sets it from the object's namespace with a vmalert label
+template (`"ns"` of `platform-alerts.labels`): `$nsN` reads `namespace`,
+`$nsE` `exported_namespace` (the object's namespace where a controller
+scraped under `honor_labels: false` reports it), `$nsV` the route's
+namespace inside an Envoy route cluster name. Those last two rules
+aggregate with `$c`, not `$b`: their series carry the CONTROLLER's owner,
+and keeping it would route the object's alert to the controller's owner
+(observability-alerting `ownerFill` fills the right one from the label).
+A rule about a component's own process (NATS, Argo CD, the Kargo and ESO
+controllers) keeps the series' own label instead: `$bn` is `$b` plus it.
+Empty `namespaceLabel` renders neither.
+*/ -}}
+{{- $nsN := include "platform-alerts.ns" (dict "from" "namespace") -}}
+{{- $nsE := include "platform-alerts.ns" (dict "from" "exported_namespace") -}}
+{{- $nsV := include "platform-alerts.ns" (dict "from" "envoy_cluster_name") -}}
+{{- $bn := $b -}}
+{{- /*
+The workload incident identity (#523; `platform-alerts.workloadResource`):
+the restart rules and DeploymentNoAvailableReplicas name the same
+`alert_resource` for one workload, as do the vendored workload alerts
+(templates/upstream.yaml), so the Deployment's critical holds back the
+warnings about THAT workload in the same-incident inhibit rule.
+*/ -}}
+{{- $wf := "WorkloadUnhealthy" -}}
+{{- $wr := include "platform-alerts.workloadResource" . -}}
+{{- if .Values.namespaceLabel -}}{{- $bn = printf "%s%s, " $b .Values.namespaceLabel -}}{{- end -}}
+{{- /*
 The metrics VMRule renders when at least one group other than `podSecurity`
 is on. `podSecurity`, `podSecurityAudit` and `authFailures` are LogsQL and have an object of their own below: one
 VMRule cannot serve both alerters, because the metrics vmalert takes every
@@ -223,7 +252,7 @@ spec:
               ) == 1
             {{- end }}
           labels:
-            {{- include "platform-alerts.labels" (dict "root" $ "severity" $g.severity "omit" $bomit) | nindent 12 }}
+            {{- include "platform-alerts.labels" (dict "root" $ "ns" $nsN "severity" $g.severity "omit" $bomit) | nindent 12 }}
           annotations:
             summary: "CronJob {{`{{ $labels.namespace }}`}}/{{`{{ $labels.cronjob }}`}} has not succeeded within {{ $g.maxSuccessAge }}"
             description: >-
@@ -291,7 +320,7 @@ spec:
               )
             ) == 1
           labels:
-            {{- include "platform-alerts.labels" (dict "root" $ "severity" $g.failedSeverity "omit" $bomit) | nindent 12 }}
+            {{- include "platform-alerts.labels" (dict "root" $ "ns" $nsN "severity" $g.failedSeverity "omit" $bomit) | nindent 12 }}
           annotations:
             summary: "Job {{`{{ $labels.namespace }}`}}/{{`{{ $labels.job_name }}`}} failed"
             description: >-
@@ -433,7 +462,7 @@ spec:
           for: {{ . }}
           {{- end }}
           labels:
-            {{- include "platform-alerts.labels" (dict "root" $ "severity" $g.severity) | nindent 12 }}
+            {{- include "platform-alerts.labels" (dict "root" $ "ns" $nsN "severity" $g.severity) | nindent 12 }}
           annotations:
             summary: "PVC {{`{{ $labels.namespace }}`}}/{{`{{ $labels.persistentvolumeclaim }}`}} is mounted on a filesystem far smaller than it claimed"
             description: >-
@@ -464,7 +493,7 @@ spec:
             )
           for: {{ $rz.stuckFor }}
           labels:
-            {{- include "platform-alerts.labels" (dict "root" $ "severity" $rz.severity) | nindent 12 }}
+            {{- include "platform-alerts.labels" (dict "root" $ "ns" $nsN "severity" $rz.severity) | nindent 12 }}
           annotations:
             summary: "PVC {{`{{ $labels.namespace }}`}}/{{`{{ $labels.persistentvolumeclaim }}`}} has been {{`{{ $labels.condition }}`}} for {{ $rz.stuckFor }}"
             description: >-
@@ -487,7 +516,7 @@ spec:
             )
           for: {{ $rz.failedFor }}
           labels:
-            {{- include "platform-alerts.labels" (dict "root" $ "severity" $rz.severity) | nindent 12 }}
+            {{- include "platform-alerts.labels" (dict "root" $ "ns" $nsN "severity" $rz.severity) | nindent 12 }}
           annotations:
             summary: "PVC {{`{{ $labels.namespace }}`}}/{{`{{ $labels.persistentvolumeclaim }}`}} cannot be expanded ({{`{{ $labels.condition }}`}})"
             description: >-
@@ -549,7 +578,7 @@ spec:
             kargo_stage_condition{type="Ready", reason="LastPromotionErrored"} == 0
           for: {{ $g.for }}
           labels:
-            {{- include "platform-alerts.labels" (dict "root" $ "severity" $g.severity) | nindent 12 }}
+            {{- include "platform-alerts.labels" (dict "root" $ "ns" $nsN "severity" $g.severity) | nindent 12 }}
           annotations:
             summary: "Kargo Stage {{`{{ $labels.namespace }}`}}/{{`{{ $labels.stage }}`}} has not recovered from a promotion error"
             description: >-
@@ -574,7 +603,7 @@ spec:
             and on ({{ $c }}namespace, stage) kargo_stage_condition{type="Ready", reason="LastPromotionErrored"} == 0
           for: {{ $g.for }}
           labels:
-            {{- include "platform-alerts.labels" (dict "root" $ "severity" $g.severity) | nindent 12 }}
+            {{- include "platform-alerts.labels" (dict "root" $ "ns" $nsN "severity" $g.severity) | nindent 12 }}
           annotations:
             summary: "Kargo Stage {{`{{ $labels.namespace }}`}}/{{`{{ $labels.stage }}`}} has an errored Promotion and has not recovered"
             description: >-
@@ -650,7 +679,7 @@ spec:
         # arriving.
         - alert: KargoControllerReconcileErrors
           expr: >-
-            sum by ({{ $b }}controller) (
+            sum by ({{ $bn }}controller) (
               increase(controller_runtime_reconcile_errors_total{job="{{ $kjob }}"}[{{ $kr.window }}])
             ) > 0
           for: {{ $kr.for }}
@@ -673,7 +702,7 @@ spec:
         # the controller is slower than the changes arriving, or stuck.
         - alert: KargoControllerWorkqueueStuck
           expr: >-
-            max by ({{ $b }}name) (workqueue_depth{job="{{ $kjob }}"}) > 0
+            max by ({{ $bn }}name) (workqueue_depth{job="{{ $kjob }}"}) > 0
           for: {{ $kq.for }}
           labels:
             {{- include "platform-alerts.labels" (dict "root" $ "severity" $kq.severity "omit" $komit) | nindent 12 }}
@@ -819,7 +848,7 @@ spec:
             )
           for: {{ $g.for }}
           labels:
-            {{- include "platform-alerts.labels" (dict "root" $ "severity" $g.severity "omit" (ternary $.Values.clusterLabel "" (and $g.keepClusterLabel (ne $.Values.clusterLabel "")))) | nindent 12 }}
+            {{- include "platform-alerts.labels" (dict "root" $ "ns" $nsN "severity" $g.severity "omit" (ternary $.Values.clusterLabel "" (and $g.keepClusterLabel (ne $.Values.clusterLabel "")))) | nindent 12 }}
           annotations:
             summary: "Pod {{`{{ $labels.namespace }}`}}/{{`{{ $labels.pod }}`}} has been unschedulable for {{ $g.for }}"
             description: >-
@@ -937,7 +966,7 @@ spec:
             )
           for: {{ $g.for }}
           labels:
-            {{- include "platform-alerts.labels" (dict "root" $ "severity" $g.severity "omit" $omit) | nindent 12 }}
+            {{- include "platform-alerts.labels" (dict "root" $ "ns" $nsN "severity" $g.severity "omit" $omit) | nindent 12 }}
           annotations:
             summary: >-
               CloudNativePG Cluster {{`{{ $labels.namespace }}`}}/{{`{{ $labels.cluster }}`}} has not been Ready for {{ $g.for }} (phase: {{ include "platform-alerts.cnpgCurrentPhase" $ }})
@@ -973,7 +1002,7 @@ spec:
             )
           for: {{ $g.phaseStuckFor }}
           labels:
-            {{- include "platform-alerts.labels" (dict "root" $ "severity" $g.phaseStuckSeverity "omit" $omit) | nindent 12 }}
+            {{- include "platform-alerts.labels" (dict "root" $ "ns" $nsN "severity" $g.phaseStuckSeverity "omit" $omit) | nindent 12 }}
           annotations:
             summary: "CloudNativePG Cluster {{`{{ $labels.namespace }}`}}/{{`{{ $labels.cluster }}`}} phase is stuck for {{ $g.phaseStuckFor }} with every instance ready"
             description: >-
@@ -1000,7 +1029,7 @@ spec:
             )
           for: {{ $g.pluginErrorFor }}
           labels:
-            {{- include "platform-alerts.labels" (dict "root" $ "severity" $g.pluginErrorSeverity "omit" $omit) | nindent 12 }}
+            {{- include "platform-alerts.labels" (dict "root" $ "ns" $nsN "severity" $g.pluginErrorSeverity "omit" $omit) | nindent 12 }}
           annotations:
             summary: "The CloudNativePG operator cannot reach a plugin for Cluster {{`{{ $labels.namespace }}`}}/{{`{{ $labels.cluster }}`}}"
             description: >-
@@ -1054,7 +1083,7 @@ spec:
             )
           for: {{ $g.backupFailedFor }}
           labels:
-            {{- include "platform-alerts.labels" (dict "root" $ "severity" $g.backupFailedSeverity "omit" $omit) | nindent 12 }}
+            {{- include "platform-alerts.labels" (dict "root" $ "ns" $nsN "severity" $g.backupFailedSeverity "omit" $omit) | nindent 12 }}
           annotations:
             summary: "The last backup of CloudNativePG Cluster {{`{{ $labels.namespace }}`}}/{{`{{ $labels.cluster }}`}} failed"
             description: >-
@@ -1079,7 +1108,7 @@ spec:
             ) > {{ int $g.backupStuckSeconds }}
           for: {{ $g.backupStuckFor }}
           labels:
-            {{- include "platform-alerts.labels" (dict "root" $ "severity" $g.backupStuckSeverity "omit" $omit) | nindent 12 }}
+            {{- include "platform-alerts.labels" (dict "root" $ "ns" $nsN "severity" $g.backupStuckSeverity "omit" $omit) | nindent 12 }}
           annotations:
             summary: "A backup of CloudNativePG Cluster {{`{{ $labels.namespace }}`}}/{{`{{ $labels.cluster }}`}} has not finished in {{ div (int $g.backupStuckSeconds) 60 }} minutes"
             description: >-
@@ -1121,7 +1150,7 @@ spec:
             )
           for: {{ $g.disruptedNodeFor }}
           labels:
-            {{- include "platform-alerts.labels" (dict "root" $ "severity" $g.disruptedNodeSeverity "omit" $omit) | nindent 12 }}
+            {{- include "platform-alerts.labels" (dict "root" $ "ns" $nsN "severity" $g.disruptedNodeSeverity "omit" $omit) | nindent 12 }}
           annotations:
             summary: "CloudNativePG instance {{`{{ $labels.namespace }}`}}/{{`{{ $labels.pod }}`}} is on node {{`{{ $labels.node }}`}}, which is being disrupted"
             description: >-
@@ -1348,11 +1377,11 @@ spec:
         # (`kube_pod_info`), so a scale-down resolves at once; where it
         # lists none, the lookback alone decides.
         {{- $cl := $.Values.clusterLabel }}
-        {{- $missing := printf `(group by (%spod) (max_over_time(up{job="%s"}[%s])) unless on (%spod) group by (%spod) (up{job="%s"}))` $b $job $g.brokerLookback $c $c $job }}
+        {{- $missing := printf `(group by (%spod) (max_over_time(up{job="%s"}[%s])) unless on (%spod) group by (%spod) (up{job="%s"}))` $bn $job $g.brokerLookback $c $c $job }}
         {{- $pods := printf `kube_pod_info{namespace="%s"}` $g.memory.namespace }}
         - alert: NATSBrokerDown
           expr: >-
-            (max by ({{ $b }}pod) (up{job="{{ $job }}"}) == 0)
+            (max by ({{ $bn }}pod) (up{job="{{ $job }}"}) == 0)
             or
             ({{ $missing }} and on ({{ $c }}pod) group by ({{ $c }}pod) ({{ $pods }}))
             or
@@ -1381,12 +1410,12 @@ spec:
         # count well below it, while a single re-dialled route does not.
         - alert: NATSClusterRoutesMissing
           expr: >-
-            max by ({{ $b }}pod) (nats_varz_routes{job="{{ $job }}"})
+            max by ({{ $bn }}pod) (nats_varz_routes{job="{{ $job }}"})
             <
             (
-              max by ({{ $b }}pod) (nats_varz_jetstream_meta_cluster_size{job="{{ $job }}"} - 1)
+              max by ({{ $bn }}pod) (nats_varz_jetstream_meta_cluster_size{job="{{ $job }}"} - 1)
               *
-              max by ({{ $b }}pod) (nats_varz_cluster_pool_size{job="{{ $job }}"})
+              max by ({{ $bn }}pod) (nats_varz_cluster_pool_size{job="{{ $job }}"})
             )
           for: {{ $g.routesFor }}
           labels:
@@ -1409,9 +1438,9 @@ spec:
         # created or changed, and JetStream API calls fail.
         - alert: NATSJetStreamNoMetaLeader
           expr: >-
-            max by ({{ $b }}pod) (nats_server_total_streams{job="{{ $job }}", meta_leader=""})
+            max by ({{ $bn }}pod) (nats_server_total_streams{job="{{ $job }}", meta_leader=""})
             or
-            max by ({{ $b }}pod) (nats_varz_jetstream_meta_leader{job="{{ $job }}", value=""})
+            max by ({{ $bn }}pod) (nats_varz_jetstream_meta_leader{job="{{ $job }}", value=""})
           for: {{ $g.leaderFor }}
           labels:
             {{- include "platform-alerts.labels" (dict "root" $ "severity" $g.severity "omit" $omit) | nindent 12 }}
@@ -1432,7 +1461,7 @@ spec:
         # serves no consumers.
         - alert: NATSStreamNoLeader
           expr: >-
-            max by ({{ $b }}account, stream_name) (nats_stream_total_messages{job="{{ $job }}", stream_leader=""})
+            max by ({{ $bn }}account, stream_name) (nats_stream_total_messages{job="{{ $job }}", stream_leader=""})
           for: {{ $g.leaderFor }}
           labels:
             {{- include "platform-alerts.labels" (dict "root" $ "severity" $g.severity "omit" $omit) | nindent 12 }}
@@ -1455,7 +1484,7 @@ spec:
         # higher at the end than at the start.
         - alert: NATSConsumerBacklogGrowing
           expr: >-
-            max by ({{ $b }}account, stream_name, consumer_name) (
+            max by ({{ $bn }}account, stream_name, consumer_name) (
               (delta(nats_consumer_num_pending{job="{{ $job }}"}[{{ $g.backlog.window }}]) > 0)
               and
               (min_over_time(nats_consumer_num_pending{job="{{ $job }}"}[{{ $g.backlog.window }}]) > {{ $g.backlog.minPending }})
@@ -1505,7 +1534,7 @@ spec:
         - alert: NATSConsumerStalled
           expr: >-
             (
-              max by ({{ $b }}{{ $id }}) (
+              max by ({{ $bn }}{{ $id }}) (
                 min_over_time(nats_consumer_num_pending{ {{- $sel -}} }[{{ $st.window }}])
                 +
                 min_over_time(nats_consumer_num_ack_pending{ {{- $sel -}} }[{{ $st.window }}])
@@ -1513,7 +1542,7 @@ spec:
             )
             and on ({{ $c }}{{ $id }})
             (
-              max by ({{ $b }}{{ $id }}) (
+              max by ({{ $bn }}{{ $id }}) (
                 delta(nats_consumer_ack_floor_consumer_seq{ {{- $sel -}} }[{{ $st.window }}])
               ) <= 0
             )
@@ -1540,7 +1569,7 @@ spec:
         # anything (`increase` also rides out a restart's reset).
         - alert: NATSSlowConsumers
           expr: >-
-            max by ({{ $b }}pod) (increase(nats_varz_slow_consumers{job="{{ $job }}"}[{{ $g.slowConsumers.window }}])) > 0
+            max by ({{ $bn }}pod) (increase(nats_varz_slow_consumers{job="{{ $job }}"}[{{ $g.slowConsumers.window }}])) > 0
           for: {{ $g.slowConsumers.for }}
           labels:
             {{- include "platform-alerts.labels" (dict "root" $ "severity" $g.warningSeverity "omit" $omit) | nindent 12 }}
@@ -1561,9 +1590,9 @@ spec:
         # A zero limit is filtered out rather than divided by.
         - alert: NATSJetStreamStorageHigh
           expr: >-
-            max by ({{ $b }}pod) (nats_varz_jetstream_stats_storage{job="{{ $job }}"})
+            max by ({{ $bn }}pod) (nats_varz_jetstream_stats_storage{job="{{ $job }}"})
             /
-            (max by ({{ $b }}pod) (nats_varz_jetstream_config_max_storage{job="{{ $job }}"}) > 0)
+            (max by ({{ $bn }}pod) (nats_varz_jetstream_config_max_storage{job="{{ $job }}"}) > 0)
             > {{ $g.storage.ratio }}
           for: {{ $g.storage.for }}
           labels:
@@ -1586,9 +1615,9 @@ spec:
         # is never alerted on.
         - alert: NATSMemoryNearLimit
           expr: >-
-            max by ({{ $b }}pod) (container_memory_working_set_bytes{namespace="{{ $g.memory.namespace }}", container="{{ $g.memory.container }}"})
+            max by ({{ $bn }}pod) (container_memory_working_set_bytes{namespace="{{ $g.memory.namespace }}", container="{{ $g.memory.container }}"})
             /
-            max by ({{ $b }}pod) (kube_pod_container_resource_limits{namespace="{{ $g.memory.namespace }}", container="{{ $g.memory.container }}", resource="memory"})
+            max by ({{ $bn }}pod) (kube_pod_container_resource_limits{namespace="{{ $g.memory.namespace }}", container="{{ $g.memory.container }}", resource="memory"})
             > {{ $g.memory.ratio }}
           for: {{ $g.memory.for }}
           labels:
@@ -1636,7 +1665,7 @@ spec:
         # last failure.
         - alert: ArgoCDAppSyncFailed
           expr: >-
-            sum by ({{ $b }}name, project, dest_server, phase) (
+            sum by ({{ $bn }}name, project, dest_server, phase) (
               increase_pure(argocd_app_sync_total{job=~"{{ $job }}", phase=~"Failed|Error"}[{{ $g.syncFailed.window }}])
             ) > 0
           for: {{ $g.syncFailed.for }}
@@ -1660,7 +1689,7 @@ spec:
         # Degraded when its resources time out.
         - alert: ArgoCDAppUnhealthy
           expr: >-
-            max by ({{ $b }}name, project, dest_server, health_status) (
+            max by ({{ $bn }}name, project, dest_server, health_status) (
               argocd_app_info{job=~"{{ $job }}", health_status=~"Degraded|Missing|Unknown"}
             )
           for: {{ $g.unhealthyFor }}
@@ -1683,7 +1712,7 @@ spec:
         {{- if $g.outOfSync.enabled }}
         - alert: ArgoCDAppOutOfSync
           expr: >-
-            max by ({{ $b }}name, project, dest_server) (
+            max by ({{ $bn }}name, project, dest_server) (
               argocd_app_info{job=~"{{ $job }}", sync_status="OutOfSync"}
             )
           for: {{ $g.outOfSync.for }}
@@ -1706,7 +1735,7 @@ spec:
         # none of the app-level alerts can say so.
         - alert: ArgoCDClusterConnectionLost
           expr: >-
-            min by ({{ $b }}server) (argocd_cluster_connection_status{job=~"{{ $job }}"}) < 1
+            min by ({{ $bn }}server) (argocd_cluster_connection_status{job=~"{{ $job }}"}) < 1
           for: {{ $g.clusterLostFor }}
           labels:
             {{- include "platform-alerts.labels" (dict "root" $ "severity" $g.severity "omit" $omit) | nindent 12 }}
@@ -1728,7 +1757,7 @@ spec:
         # unreachable fails on every attempt.
         - alert: ArgoCDGitFetchFailing
           expr: >-
-            sum by ({{ $b }}repo) (
+            sum by ({{ $bn }}repo) (
               increase_pure(argocd_git_fetch_fail_total{job=~"{{ $job }}"}[{{ $g.gitFetch.window }}])
             ) >= {{ $g.gitFetch.minFailures }}
           for: {{ $g.gitFetch.for }}
@@ -1786,7 +1815,7 @@ spec:
             max by ({{ $b }}namespace, job) (up{namespace="{{ $gns }}", job=~"{{ $g.webhookJob }}"}) == 0
           for: {{ $g.webhookDownFor }}
           labels:
-            {{- include "platform-alerts.labels" (dict "root" $ "severity" $g.severity "omit" $omit) | nindent 12 }}
+            {{- include "platform-alerts.labels" (dict "root" $ "ns" $nsN "severity" $g.severity "omit" $omit) | nindent 12 }}
           annotations:
             summary: "No replica of the External Secrets webhook {{`{{ $labels.job }}`}} has answered its scrape for {{ $g.webhookDownFor }}"
             description: >-
@@ -1815,7 +1844,7 @@ spec:
             (max by ({{ $b }}namespace, job) (up{namespace="{{ $gns }}", job=~"{{ $g.webhookJob }}"}) == 1)
           for: {{ $g.webhookDownFor }}
           labels:
-            {{- include "platform-alerts.labels" (dict "root" $ "severity" $g.warningSeverity "omit" $omit) | nindent 12 }}
+            {{- include "platform-alerts.labels" (dict "root" $ "ns" $nsN "severity" $g.warningSeverity "omit" $omit) | nindent 12 }}
           annotations:
             summary: "The External Secrets webhook pod {{`{{ $labels.pod }}`}} has not answered its scrape for {{ $g.webhookDownFor }}"
             description: >-
@@ -1859,12 +1888,12 @@ spec:
         # which is how this chart's emitters scrape.
         - alert: ESOExternalSecretNotReady
           expr: >-
-            max by ({{ $b }}exported_namespace, name) (
+            max by ({{ $c }}exported_namespace, name) (
               externalsecret_status_condition{condition="Ready", status="False"}
             ) == 1
           for: {{ $g.notReadyFor }}
           labels:
-            {{- include "platform-alerts.labels" (dict "root" $ "severity" $g.warningSeverity "omit" $omit) | nindent 12 }}
+            {{- include "platform-alerts.labels" (dict "root" $ "ns" $nsE "severity" $g.warningSeverity "omit" $omit) | nindent 12 }}
           annotations:
             summary: "ExternalSecret {{`{{ $labels.exported_namespace }}`}}/{{`{{ $labels.name }}`}} has not been Ready for {{ $g.notReadyFor }}"
             description: >-
@@ -1879,12 +1908,12 @@ spec:
         # ExternalSecret that reads it.
         - alert: ESOSecretStoreNotReady
           expr: >-
-            max by ({{ $b }}exported_namespace, name) (
+            max by ({{ $c }}exported_namespace, name) (
               secretstore_status_condition{condition="Ready", status="False"}
             ) == 1
           for: {{ $g.storeNotReadyFor }}
           labels:
-            {{- include "platform-alerts.labels" (dict "root" $ "severity" $g.warningSeverity "omit" $omit) | nindent 12 }}
+            {{- include "platform-alerts.labels" (dict "root" $ "ns" $nsE "severity" $g.warningSeverity "omit" $omit) | nindent 12 }}
           annotations:
             summary: "SecretStore {{`{{ $labels.exported_namespace }}`}}/{{`{{ $labels.name }}`}} has not been Ready for {{ $g.storeNotReadyFor }}"
             description: >-
@@ -1917,7 +1946,7 @@ spec:
         # arriving.
         - alert: ESOReconcileErrors
           expr: >-
-            sum by ({{ $b }}controller) (
+            sum by ({{ $bn }}controller) (
               increase(controller_runtime_reconcile_errors_total{namespace="{{ $gns }}"}[{{ $g.reconcileErrors.window }}])
             ) > 0
           for: {{ $g.reconcileErrors.for }}
@@ -1938,7 +1967,7 @@ spec:
         # the errors must keep arriving for `for`.
         - alert: ESOProviderAPIErrors
           expr: >-
-            sum by ({{ $b }}provider) (
+            sum by ({{ $bn }}provider) (
               increase(externalsecret_provider_api_calls_count{status="error"}[{{ $g.providerErrors.window }}])
             ) > 0
           for: {{ $g.providerErrors.for }}
@@ -1955,7 +1984,7 @@ spec:
         # A work queue that does not drain.
         - alert: ESOWorkqueueStuck
           expr: >-
-            max by ({{ $b }}name) (workqueue_depth{namespace="{{ $gns }}"}) > 0
+            max by ({{ $bn }}name) (workqueue_depth{namespace="{{ $gns }}"}) > 0
           for: {{ $g.workqueueFor }}
           labels:
             {{- include "platform-alerts.labels" (dict "root" $ "severity" $g.warningSeverity "omit" $omit) | nindent 12 }}
@@ -2005,7 +2034,7 @@ spec:
             max by ({{ $b }}namespace, job) (up{namespace=~"{{ $gns }}"}) == 0
           for: {{ $g.downFor }}
           labels:
-            {{- include "platform-alerts.labels" (dict "root" $ "severity" $g.severity "omit" $omit) | nindent 12 }}
+            {{- include "platform-alerts.labels" (dict "root" $ "ns" $nsN "severity" $g.severity "omit" $omit) | nindent 12 }}
           annotations:
             summary: "No replica of the ACK controller {{`{{ $labels.job }}`}} has answered its scrape for {{ $g.downFor }}"
             description: >-
@@ -2029,7 +2058,7 @@ spec:
             (max by ({{ $b }}namespace, job) (up{namespace=~"{{ $gns }}"}) == 0)
           for: {{ $g.downFor }}
           labels:
-            {{- include "platform-alerts.labels" (dict "root" $ "severity" $g.warningSeverity "omit" $omit) | nindent 12 }}
+            {{- include "platform-alerts.labels" (dict "root" $ "ns" $nsN "severity" $g.warningSeverity "omit" $omit) | nindent 12 }}
           annotations:
             summary: "The ACK controller pod {{`{{ $labels.pod }}`}} in {{`{{ $labels.namespace }}`}} has not answered its scrape for {{ $g.downFor }}"
             description: >-
@@ -2103,7 +2132,7 @@ spec:
             ) > 0
           for: {{ $g.reconcileErrors.for }}
           labels:
-            {{- include "platform-alerts.labels" (dict "root" $ "severity" $g.warningSeverity "omit" $omit) | nindent 12 }}
+            {{- include "platform-alerts.labels" (dict "root" $ "ns" $nsN "severity" $g.warningSeverity "omit" $omit) | nindent 12 }}
           annotations:
             summary: "ACK controller {{`{{ $labels.namespace }}`}} keeps failing to reconcile {{`{{ $labels.controller }}`}}"
             description: >-
@@ -2134,7 +2163,7 @@ spec:
             ) > 0
           for: {{ $g.terminalErrors.for }}
           labels:
-            {{- include "platform-alerts.labels" (dict "root" $ "severity" $g.warningSeverity "omit" $omit) | nindent 12 }}
+            {{- include "platform-alerts.labels" (dict "root" $ "ns" $nsN "severity" $g.warningSeverity "omit" $omit) | nindent 12 }}
           annotations:
             summary: "ACK controller {{`{{ $labels.namespace }}`}} hit a new terminal error on {{`{{ $labels.controller }}`}}"
             description: >-
@@ -2175,7 +2204,7 @@ spec:
             ) == 1
           for: {{ $tc.for }}
           labels:
-            {{- include "platform-alerts.labels" (dict "root" $ "severity" $tc.severity "omit" $omit) | nindent 12 }}
+            {{- include "platform-alerts.labels" (dict "root" $ "ns" $nsN "severity" $tc.severity "omit" $omit) | nindent 12 }}
           annotations:
             summary: "ACK {{`{{ $labels.customresource_kind }}`}} {{`{{ $labels.namespace }}`}}/{{`{{ $labels.name }}`}} is in a terminal state"
             description: >-
@@ -2221,7 +2250,7 @@ spec:
             ) > 0
           for: {{ $g.panics.for }}
           labels:
-            {{- include "platform-alerts.labels" (dict "root" $ "severity" $g.warningSeverity "omit" $omit) | nindent 12 }}
+            {{- include "platform-alerts.labels" (dict "root" $ "ns" $nsN "severity" $g.warningSeverity "omit" $omit) | nindent 12 }}
           annotations:
             summary: "ACK controller {{`{{ $labels.namespace }}`}} panicked while reconciling {{`{{ $labels.controller }}`}}"
             description: >-
@@ -2268,12 +2297,12 @@ spec:
         # and stays silent, which is the healthy case.
         - alert: EnvoyRoute5xxRatioHigh
           expr: >-
-            sum by ({{ $b }}envoy_cluster_name) (rate(envoy_cluster_upstream_rq_xx{ {{- $sel }}, envoy_response_code_class="5"}[{{ $w }}]))
+            sum by ({{ $c }}envoy_cluster_name) (rate(envoy_cluster_upstream_rq_xx{ {{- $sel }}, envoy_response_code_class="5"}[{{ $w }}]))
             / {{ $traffic }} > {{ $g.warningRatio }}
             and on ({{ $c }}envoy_cluster_name) {{ $traffic }} >= {{ $g.minRequestsPerSecond }}
           for: {{ $g.for }}
           labels:
-            {{- include "platform-alerts.labels" (dict "root" $ "severity" $g.warningSeverity "omit" $omit "family" "EnvoyRoute5xxRatio" "resource" `{{ $labels.envoy_cluster_name }}`) | nindent 12 }}
+            {{- include "platform-alerts.labels" (dict "root" $ "ns" $nsV "severity" $g.warningSeverity "omit" $omit "family" "EnvoyRoute5xxRatio" "resource" `{{ $labels.envoy_cluster_name }}`) | nindent 12 }}
           annotations:
             summary: "Route {{`{{ $labels.envoy_cluster_name }}`}} returns more than {{ $g.warningRatio }} 5xx"
             description: >-
@@ -2284,12 +2313,12 @@ spec:
             {{- with (include "platform-alerts.runbook" (dict "root" $ "alert" "EnvoyRoute5xxRatioHigh")) }}{{ . | nindent 12 }}{{- end }}
         - alert: EnvoyRoute5xxRatioCritical
           expr: >-
-            sum by ({{ $b }}envoy_cluster_name) (rate(envoy_cluster_upstream_rq_xx{ {{- $sel }}, envoy_response_code_class="5"}[{{ $w }}]))
+            sum by ({{ $c }}envoy_cluster_name) (rate(envoy_cluster_upstream_rq_xx{ {{- $sel }}, envoy_response_code_class="5"}[{{ $w }}]))
             / {{ $traffic }} > {{ $g.criticalRatio }}
             and on ({{ $c }}envoy_cluster_name) {{ $traffic }} >= {{ $g.minRequestsPerSecond }}
           for: {{ $g.for }}
           labels:
-            {{- include "platform-alerts.labels" (dict "root" $ "severity" $g.criticalSeverity "omit" $omit "family" "EnvoyRoute5xxRatio" "resource" `{{ $labels.envoy_cluster_name }}`) | nindent 12 }}
+            {{- include "platform-alerts.labels" (dict "root" $ "ns" $nsV "severity" $g.criticalSeverity "omit" $omit "family" "EnvoyRoute5xxRatio" "resource" `{{ $labels.envoy_cluster_name }}`) | nindent 12 }}
           annotations:
             summary: "Route {{`{{ $labels.envoy_cluster_name }}`}} returns more than {{ $g.criticalRatio }} 5xx"
             description: >-
@@ -2300,11 +2329,11 @@ spec:
         # in milliseconds.
         - alert: EnvoyRouteP99LatencyHigh
           expr: >-
-            histogram_quantile(0.99, sum by ({{ $b }}envoy_cluster_name, le) (rate(envoy_cluster_upstream_rq_time_bucket{ {{- $sel }}}[{{ $w }}]))) > {{ $g.warningLatencyMs }}
+            histogram_quantile(0.99, sum by ({{ $c }}envoy_cluster_name, le) (rate(envoy_cluster_upstream_rq_time_bucket{ {{- $sel }}}[{{ $w }}]))) > {{ $g.warningLatencyMs }}
             and on ({{ $c }}envoy_cluster_name) {{ $traffic }} >= {{ $g.minRequestsPerSecond }}
           for: {{ $g.for }}
           labels:
-            {{- include "platform-alerts.labels" (dict "root" $ "severity" $g.warningSeverity "omit" $omit "family" "EnvoyRouteP99Latency" "resource" `{{ $labels.envoy_cluster_name }}`) | nindent 12 }}
+            {{- include "platform-alerts.labels" (dict "root" $ "ns" $nsV "severity" $g.warningSeverity "omit" $omit "family" "EnvoyRouteP99Latency" "resource" `{{ $labels.envoy_cluster_name }}`) | nindent 12 }}
           annotations:
             summary: "Route {{`{{ $labels.envoy_cluster_name }}`}} p99 latency is above {{ $g.warningLatencyMs }}ms"
             description: >-
@@ -2313,11 +2342,11 @@ spec:
             {{- with (include "platform-alerts.runbook" (dict "root" $ "alert" "EnvoyRouteP99LatencyHigh")) }}{{ . | nindent 12 }}{{- end }}
         - alert: EnvoyRouteP99LatencyCritical
           expr: >-
-            histogram_quantile(0.99, sum by ({{ $b }}envoy_cluster_name, le) (rate(envoy_cluster_upstream_rq_time_bucket{ {{- $sel }}}[{{ $w }}]))) > {{ $g.criticalLatencyMs }}
+            histogram_quantile(0.99, sum by ({{ $c }}envoy_cluster_name, le) (rate(envoy_cluster_upstream_rq_time_bucket{ {{- $sel }}}[{{ $w }}]))) > {{ $g.criticalLatencyMs }}
             and on ({{ $c }}envoy_cluster_name) {{ $traffic }} >= {{ $g.minRequestsPerSecond }}
           for: {{ $g.for }}
           labels:
-            {{- include "platform-alerts.labels" (dict "root" $ "severity" $g.criticalSeverity "omit" $omit "family" "EnvoyRouteP99Latency" "resource" `{{ $labels.envoy_cluster_name }}`) | nindent 12 }}
+            {{- include "platform-alerts.labels" (dict "root" $ "ns" $nsV "severity" $g.criticalSeverity "omit" $omit "family" "EnvoyRouteP99Latency" "resource" `{{ $labels.envoy_cluster_name }}`) | nindent 12 }}
           annotations:
             summary: "Route {{`{{ $labels.envoy_cluster_name }}`}} p99 latency is above {{ $g.criticalLatencyMs }}ms"
             description: >-
@@ -2333,10 +2362,10 @@ spec:
         # moves.
         - alert: EnvoyBackendNoHealthyMembers
           expr: >-
-            min by ({{ $b }}envoy_cluster_name) (envoy_cluster_membership_healthy{job=~"{{ $g.job }}", envoy_cluster_name=~"{{ $nhm.selector }}"}) == 0
+            min by ({{ $c }}envoy_cluster_name) (envoy_cluster_membership_healthy{job=~"{{ $g.job }}", envoy_cluster_name=~"{{ $nhm.selector }}"}) == 0
           for: {{ default "3m" $nhm.for }}
           labels:
-            {{- include "platform-alerts.labels" (dict "root" $ "severity" (default "critical" $nhm.severity) "omit" $omit) | nindent 12 }}
+            {{- include "platform-alerts.labels" (dict "root" $ "ns" $nsV "severity" (default "critical" $nhm.severity) "omit" $omit) | nindent 12 }}
           annotations:
             summary: "Envoy cluster {{`{{ $labels.envoy_cluster_name }}`}} has no healthy member"
             description: >-
@@ -2364,7 +2393,7 @@ spec:
             sum by ({{ $b }}namespace, pod, envoy_cluster_name) (increase(envoy_cluster_upstream_cx_connect_fail{job=~"{{ $g.job }}", envoy_cluster_name=~"{{ $cf.selector }}"{{ $cfSev.matcher }}}[{{ $cf.window }}])) > {{ $cf.threshold }}
           for: {{ $cf.for }}
           labels:
-            {{- include "platform-alerts.labels" (dict "root" $ "severity" $cfSev.severity "omit" $omit) | nindent 12 }}
+            {{- include "platform-alerts.labels" (dict "root" $ "ns" $nsN "severity" $cfSev.severity "omit" $omit) | nindent 12 }}
           annotations:
             summary: "Gateway pod {{`{{ $labels.pod }}`}} cannot connect to backend {{`{{ $labels.envoy_cluster_name }}`}}"
             description: >-
@@ -2390,7 +2419,7 @@ spec:
             sum by ({{ $b }}namespace, pod, envoy_cluster_name) (increase(envoy_cluster_outlier_detection_ejections_enforced_total{job=~"{{ $g.job }}", envoy_cluster_name=~"{{ $oe.selector }}"}[{{ $oe.window }}])) > 0
           for: {{ $oe.for }}
           labels:
-            {{- include "platform-alerts.labels" (dict "root" $ "severity" $oe.severity "omit" $omit) | nindent 12 }}
+            {{- include "platform-alerts.labels" (dict "root" $ "ns" $nsN "severity" $oe.severity "omit" $omit) | nindent 12 }}
           annotations:
             summary: "Gateway pod {{`{{ $labels.pod }}`}} keeps ejecting endpoints of {{`{{ $labels.envoy_cluster_name }}`}}"
             description: >-
@@ -2417,7 +2446,7 @@ spec:
             and on ({{ $c }}namespace, pod, container)
             max by ({{ $c }}namespace, pod, container) (increase(kube_pod_container_status_restarts_total{namespace=~"{{ $pc.namespaceSelector }}", container="{{ $pc.container }}"}[{{ $pc.window }}])) > 0
           labels:
-            {{- include "platform-alerts.labels" (dict "root" $ "severity" $pc.severity "omit" $omit) | nindent 12 }}
+            {{- include "platform-alerts.labels" (dict "root" $ "ns" $nsN "severity" $pc.severity "omit" $omit) | nindent 12 }}
           annotations:
             summary: "Envoy proxy {{`{{ $labels.namespace }}`}}/{{`{{ $labels.pod }}`}} crashed (exit {{`{{ $value }}`}})"
             description: >-
@@ -2452,8 +2481,8 @@ spec:
         # certificate shorter than that. For a 90-day ACME certificate (a
         # 30-day window) the fixed days are the smaller. A Certificate with
         # no renewal series (`or` branch) keeps the fixed days.
-        {{- $exp := printf `max by (%sexported_namespace, name) (certmanager_certificate_expiration_timestamp_seconds{exported_namespace=~"%s"} > 0)` $b $cns }}
-        {{- $win := printf `(%s - max by (%sexported_namespace, name) (certmanager_certificate_renewal_timestamp_seconds{exported_namespace=~"%s"} > 0))` $exp $b $cns }}
+        {{- $exp := printf `max by (%sexported_namespace, name) (certmanager_certificate_expiration_timestamp_seconds{exported_namespace=~"%s"} > 0)` $c $cns }}
+        {{- $win := printf `(%s - max by (%sexported_namespace, name) (certmanager_certificate_renewal_timestamp_seconds{exported_namespace=~"%s"} > 0))` $exp $c $cns }}
         {{- range $t := list (dict "alert" "CertificateExpiringSoon" "days" $g.warningDays "ratio" $g.warningRenewalRatio "severity" $g.warningSeverity) (dict "alert" "CertificateExpiryCritical" "days" $g.criticalDays "ratio" $g.criticalRenewalRatio "severity" $g.criticalSeverity) }}
         - alert: {{ $t.alert }}
           expr: >-
@@ -2464,7 +2493,7 @@ spec:
               {{ $exp }} * 0 + {{ $t.days }} * 86400
             )
           labels:
-            {{- include "platform-alerts.labels" (dict "root" $ "severity" $t.severity "omit" $omit "family" "CertificateExpiry" "resource" `{{ if and $labels.exported_namespace $labels.name }}{{ $labels.exported_namespace }}/{{ $labels.name }}{{ end }}`) | nindent 12 }}
+            {{- include "platform-alerts.labels" (dict "root" $ "ns" $nsE "severity" $t.severity "omit" $omit "family" "CertificateExpiry" "resource" `{{ if and $labels.exported_namespace $labels.name }}{{ $labels.exported_namespace }}/{{ $labels.name }}{{ end }}`) | nindent 12 }}
           annotations:
             {{- if eq $t.alert "CertificateExpiringSoon" }}
             summary: "Certificate {{`{{ $labels.exported_namespace }}`}}/{{`{{ $labels.name }}`}} is overdue for renewal and expires in {{`{{ $value | humanizeDuration }}`}}"
@@ -2486,10 +2515,10 @@ spec:
         {{- end }}
         - alert: CertificateNotReady
           expr: >-
-            max by ({{ $b }}exported_namespace, name) (certmanager_certificate_ready_status{exported_namespace=~"{{ $cns }}", condition="True"}) == 0
+            max by ({{ $c }}exported_namespace, name) (certmanager_certificate_ready_status{exported_namespace=~"{{ $cns }}", condition="True"}) == 0
           for: {{ $g.notReadyFor }}
           labels:
-            {{- include "platform-alerts.labels" (dict "root" $ "severity" $g.warningSeverity "omit" $omit) | nindent 12 }}
+            {{- include "platform-alerts.labels" (dict "root" $ "ns" $nsE "severity" $g.warningSeverity "omit" $omit) | nindent 12 }}
           annotations:
             summary: "Certificate {{`{{ $labels.exported_namespace }}`}}/{{`{{ $labels.name }}`}} has not been Ready for {{ $g.notReadyFor }}"
             description: >-
@@ -2510,11 +2539,9 @@ spec:
         # fire forever on a container that was killed once last week.
         - alert: ContainerOOMKilled
           expr: >-
-            max by ({{ $b }}namespace, pod, container) (kube_pod_container_status_last_terminated_reason{namespace=~"{{ $rns }}", reason="OOMKilled"} == 1)
-            and on ({{ $c }}namespace, pod, container)
-            max by ({{ $c }}namespace, pod, container) (increase(kube_pod_container_status_restarts_total{namespace=~"{{ $rns }}"}[{{ $g.window }}])) > 0
+            {{ include "platform-alerts.withPodWorkload" (dict "c" $c "expr" (printf `max by (%snamespace, pod, container) (kube_pod_container_status_last_terminated_reason{namespace=~"%s", reason="OOMKilled"} == 1) and on (%snamespace, pod, container) max by (%snamespace, pod, container) (increase(kube_pod_container_status_restarts_total{namespace=~"%s"}[%s])) > 0` $b $rns $c $c $rns $g.window)) }}
           labels:
-            {{- include "platform-alerts.labels" (dict "root" $ "severity" $g.oomSeverity "omit" $omit) | nindent 12 }}
+            {{- include "platform-alerts.labels" (dict "root" $ "ns" $nsN "severity" $g.oomSeverity "omit" $omit "family" $wf "resource" $wr) | nindent 12 }}
           annotations:
             summary: "Container {{`{{ $labels.namespace }}`}}/{{`{{ $labels.pod }}`}}/{{`{{ $labels.container }}`}} was OOM-killed"
             description: >-
@@ -2537,16 +2564,10 @@ spec:
         # cgroups (`container=""`) and the pause container are left out.
         - alert: ContainerProcessOOMKilled
           expr: >-
-            max by ({{ $b }}namespace, pod, container) (increase(container_oom_events_total{namespace=~"{{ $rns }}", container!="", container!="POD"}[{{ $g.window }}])) > 0
-            unless on ({{ $c }}namespace, pod, container)
-            (
-              max by ({{ $c }}namespace, pod, container) (kube_pod_container_status_last_terminated_reason{namespace=~"{{ $rns }}", reason="OOMKilled"} == 1)
-              and on ({{ $c }}namespace, pod, container)
-              max by ({{ $c }}namespace, pod, container) (increase(kube_pod_container_status_restarts_total{namespace=~"{{ $rns }}"}[{{ $g.window }}])) > 0
-            )
+            {{ include "platform-alerts.withPodWorkload" (dict "c" $c "expr" (printf `max by (%snamespace, pod, container) (increase(container_oom_events_total{namespace=~"%s", container!="", container!="POD"}[%s])) > 0 unless on (%snamespace, pod, container) (max by (%snamespace, pod, container) (kube_pod_container_status_last_terminated_reason{namespace=~"%s", reason="OOMKilled"} == 1) and on (%snamespace, pod, container) max by (%snamespace, pod, container) (increase(kube_pod_container_status_restarts_total{namespace=~"%s"}[%s])) > 0)` $b $rns $g.window $c $c $rns $c $c $rns $g.window)) }}
           for: {{ $g.processOomFor }}
           labels:
-            {{- include "platform-alerts.labels" (dict "root" $ "severity" $g.oomSeverity "omit" $omit) | nindent 12 }}
+            {{- include "platform-alerts.labels" (dict "root" $ "ns" $nsN "severity" $g.oomSeverity "omit" $omit "family" $wf "resource" $wr) | nindent 12 }}
           annotations:
             summary: "A process in container {{`{{ $labels.namespace }}`}}/{{`{{ $labels.pod }}`}}/{{`{{ $labels.container }}`}} was OOM-killed"
             description: >-
@@ -2559,9 +2580,9 @@ spec:
             {{- with (include "platform-alerts.runbook" (dict "root" $ "alert" "ContainerProcessOOMKilled")) }}{{ . | nindent 12 }}{{- end }}
         - alert: ContainerRestartingOften
           expr: >-
-            max by ({{ $b }}namespace, pod, container) (increase(kube_pod_container_status_restarts_total{namespace=~"{{ $rns }}"}[{{ $g.restartWindow }}])) > {{ $g.maxRestarts }}
+            {{ include "platform-alerts.withPodWorkload" (dict "c" $c "expr" (printf `max by (%snamespace, pod, container) (increase(kube_pod_container_status_restarts_total{namespace=~"%s"}[%s])) > %v` $b $rns $g.restartWindow $g.maxRestarts)) }}
           labels:
-            {{- include "platform-alerts.labels" (dict "root" $ "severity" $g.restartSeverity "omit" $omit) | nindent 12 }}
+            {{- include "platform-alerts.labels" (dict "root" $ "ns" $nsN "severity" $g.restartSeverity "omit" $omit "family" $wf "resource" $wr) | nindent 12 }}
           annotations:
             summary: "Container {{`{{ $labels.namespace }}`}}/{{`{{ $labels.pod }}`}}/{{`{{ $labels.container }}`}} restarted more than {{ $g.maxRestarts }} times in {{ $g.restartWindow }}"
             description: >-
@@ -2587,10 +2608,12 @@ spec:
         # so the alert can come up to one sub-window later than before.
         - alert: ContainerRestartingSlowly
           expr: >-
-            count_over_time((max by ({{ $b }}namespace, pod, container) (increase(kube_pod_container_status_restarts_total{namespace=~"{{ $rns }}"{{ if $g.slowRestartExcludeNamespaces }}, namespace!~"{{ $g.slowRestartExcludeNamespaces }}"{{ end }}}[{{ $g.slowRestartBucket }}])) > 0)[{{ $g.slowRestartWindow }}:{{ $g.slowRestartBucket }}]) > {{ $g.slowMaxRestarts }}
+            {{- $slowEx := "" }}
+            {{- if $g.slowRestartExcludeNamespaces }}{{- $slowEx = printf `, namespace!~"%s"` $g.slowRestartExcludeNamespaces }}{{- end }}
+            {{ include "platform-alerts.withPodWorkload" (dict "c" $c "expr" (printf `count_over_time((max by (%snamespace, pod, container) (increase(kube_pod_container_status_restarts_total{namespace=~"%s"%s}[%s])) > 0)[%s:%s]) > %v` $b $rns $slowEx $g.slowRestartBucket $g.slowRestartWindow $g.slowRestartBucket $g.slowMaxRestarts)) }}
           for: {{ $g.slowRestartFor }}
           labels:
-            {{- include "platform-alerts.labels" (dict "root" $ "severity" $g.slowRestartSeverity "omit" $omit) | nindent 12 }}
+            {{- include "platform-alerts.labels" (dict "root" $ "ns" $nsN "severity" $g.slowRestartSeverity "omit" $omit "family" $wf "resource" $wr) | nindent 12 }}
           annotations:
             summary: "Container {{`{{ $labels.namespace }}`}}/{{`{{ $labels.pod }}`}}/{{`{{ $labels.container }}`}} restarted in more than {{ $g.slowMaxRestarts }} separate {{ $g.slowRestartBucket }} periods within {{ $g.slowRestartWindow }}"
             description: >-
@@ -2612,12 +2635,10 @@ spec:
         # workload gone, from a failed rollout, a quota, or a scale-down.
         - alert: DeploymentNoAvailableReplicas
           expr: >-
-            max by ({{ $b }}namespace, deployment) (kube_deployment_status_replicas_available{namespace=~"{{ $wns }}"}) == 0
-            and on ({{ $c }}namespace, deployment)
-            max by ({{ $c }}namespace, deployment) (kube_deployment_spec_replicas{namespace=~"{{ $wns }}"}) > 0
+            {{ include "platform-alerts.withWorkload" (dict "kind" "Deployment" "label" "deployment" "expr" (printf `max by (%snamespace, deployment) (kube_deployment_status_replicas_available{namespace=~"%s"}) == 0 and on (%snamespace, deployment) max by (%snamespace, deployment) (kube_deployment_spec_replicas{namespace=~"%s"}) > 0` $b $wns $c $c $wns)) }}
           for: {{ $g.for }}
           labels:
-            {{- include "platform-alerts.labels" (dict "root" $ "severity" $g.severity "omit" $omit) | nindent 12 }}
+            {{- include "platform-alerts.labels" (dict "root" $ "ns" $nsN "severity" $g.severity "omit" $omit "family" $wf "resource" $wr) | nindent 12 }}
           annotations:
             summary: "Deployment {{`{{ $labels.namespace }}`}}/{{`{{ $labels.deployment }}`}} has no available replicas for {{ $g.for }}"
             description: >-
@@ -2644,7 +2665,7 @@ spec:
             max by ({{ $b }}namespace, pod) (runner_watchdog_stuck) == 1
           for: {{ $g.stuck.for }}
           labels:
-            {{- include "platform-alerts.labels" (dict "root" $ "severity" $g.stuck.severity "omit" $omit) | nindent 12 }}
+            {{- include "platform-alerts.labels" (dict "root" $ "ns" $nsN "severity" $g.stuck.severity "omit" $omit) | nindent 12 }}
           annotations:
             summary: "ARC runner {{`{{ $labels.namespace }}`}}/{{`{{ $labels.pod }}`}} has been stuck for {{ $g.stuck.for }}"
             description: >-
@@ -2667,7 +2688,7 @@ spec:
             sum by ({{ $b }}namespace) (increase(runner_watchdog_stuck_detections_total[{{ $g.detections.window }}])) > {{ $g.detections.threshold }}
           for: {{ $g.detections.for }}
           labels:
-            {{- include "platform-alerts.labels" (dict "root" $ "severity" $g.detections.severity "omit" $omit) | nindent 12 }}
+            {{- include "platform-alerts.labels" (dict "root" $ "ns" $nsN "severity" $g.detections.severity "omit" $omit) | nindent 12 }}
           annotations:
             summary: "More than {{ $g.detections.threshold }} stuck ARC runners in {{ $g.detections.window }} in {{`{{ $labels.namespace }}`}}"
             description: >-
@@ -2690,12 +2711,12 @@ spec:
         # and `name` (two organizations can reuse a scale set name).
         - alert: ARCJobsWaiting
           expr: >-
-            max by ({{ $b }}pod, name) (gha_assigned_jobs)
-            - max by ({{ $b }}pod, name) (gha_running_jobs)
+            max by ({{ $c }}exported_namespace, pod, name) (gha_assigned_jobs)
+            - max by ({{ $c }}exported_namespace, pod, name) (gha_running_jobs)
             > 0
           for: {{ $g.jobsWaiting.for }}
           labels:
-            {{- include "platform-alerts.labels" (dict "root" $ "severity" $g.jobsWaiting.severity "omit" $omit) | nindent 12 }}
+            {{- include "platform-alerts.labels" (dict "root" $ "ns" $nsE "severity" $g.jobsWaiting.severity "omit" $omit) | nindent 12 }}
           annotations:
             summary: "{{`{{ $value }}`}} job(s) wait for a runner of scale set {{`{{ $labels.name }}`}} for {{ $g.jobsWaiting.for }}"
             description: >-
@@ -2718,10 +2739,10 @@ spec:
         # alerting on a few jobs.
         - alert: ARCJobStartupSlow
           expr: >-
-            histogram_quantile(0.95, sum by ({{ $b }}pod, le) (increase(gha_job_startup_duration_seconds_bucket[{{ $g.startup.window }}])))
+            histogram_quantile(0.95, sum by ({{ $bn }}pod, le) (increase(gha_job_startup_duration_seconds_bucket[{{ $g.startup.window }}])))
             > {{ $g.startup.thresholdSeconds }}
             and
-            sum by ({{ $b }}pod) (increase(gha_job_startup_duration_seconds_count[{{ $g.startup.window }}])) >= {{ $g.startup.minJobs }}
+            sum by ({{ $bn }}pod) (increase(gha_job_startup_duration_seconds_count[{{ $g.startup.window }}])) >= {{ $g.startup.minJobs }}
           for: {{ $g.startup.for }}
           labels:
             {{- include "platform-alerts.labels" (dict "root" $ "severity" $g.startup.severity "omit" $omit) | nindent 12 }}
@@ -2792,7 +2813,7 @@ spec:
             | stats by ({{ join ", " $by }}) count() as rejections
           for: {{ $g.for }}
           labels:
-            {{- include "platform-alerts.labels" (dict "root" $ "severity" $g.severity "omit" $omit) | nindent 12 }}
+            {{- include "platform-alerts.labels" (dict "root" $ "ns" $nsN "severity" $g.severity "omit" $omit) | nindent 12 }}
           annotations:
             summary: "Pod Security admission rejected pods of {{`{{ $labels.owner_kind }}`}} {{`{{ $labels.namespace }}`}}/{{`{{ $labels.owner_name }}`}}"
             description: >-
@@ -2849,7 +2870,7 @@ spec:
             | stats by ({{ join ", " $by }}) count() as violations
           for: {{ $g.for }}
           labels:
-            {{- include "platform-alerts.labels" (dict "root" $ "severity" $g.severity "omit" $omit) | nindent 12 }}
+            {{- include "platform-alerts.labels" (dict "root" $ "ns" $nsN "severity" $g.severity "omit" $omit) | nindent 12 }}
           annotations:
             summary: "Pod Security audit violations in {{`{{ $labels.namespace }}`}}"
             description: >-

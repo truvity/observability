@@ -37,6 +37,7 @@ tests:
         severity: critical
         k8s_cluster_name: a
         namespace: app
+        k8s_namespace_name: app
         persistentvolumeclaim: data
         node: n1
       exp_annotations:
@@ -58,6 +59,7 @@ tests:
         severity: critical
         k8s_cluster_name: a
         namespace: app
+        k8s_namespace_name: app
         persistentvolumeclaim: data
         node: n1
       exp_annotations:
@@ -83,6 +85,7 @@ tests:
         severity: critical
         k8s_cluster_name: a
         namespace: app
+        k8s_namespace_name: app
         persistentvolumeclaim: data
         node: n2
       exp_annotations:
@@ -108,6 +111,7 @@ tests:
         severity: critical
         k8s_cluster_name: a
         namespace: app
+        k8s_namespace_name: app
         persistentvolumeclaim: data
       exp_annotations:
         description: The mounted filesystem is under 0.5 of the claim. The volume is probably not mounted at all and the pod is writing to the node's root filesystem. Data written since it started is not on the volume.

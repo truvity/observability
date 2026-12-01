@@ -1,0 +1,138 @@
+# #522: aggregating rules dropped k8s_namespace_name, so a route on it, the
+# default group_by and the notification links never saw the namespace.
+rule_files:
+- rules.yaml
+evaluation_interval: 1m
+tests:
+# The issue's reproducer, with the corrected expectation. The certificate
+# expires two days after the test starts (the issue's 86400 is 1970). Since #523 the
+# restart and Deployment alerts also carry the workload identity; with no
+# kube_pod_owner series here the pod's workload is unknown, so the restart
+# alert has no alert_resource (it is then never paired).
+- name: '#522 reproducer, corrected: alerts about objects in team-a carry k8s_namespace_name=team-a'
+  interval: 1m
+  input_series:
+  - series: kube_pod_container_status_restarts_total{k8s_cluster_name="repro",k8s_namespace_name="team-a",job="kube-state-metrics",instance="10.244.1.3:8080",namespace="team-a",pod="web-7f4d8c4c6f-wmq64",container="web",uid="u1"}
+    values: 0+1x30
+  - series: kube_deployment_status_replicas_available{k8s_cluster_name="repro",k8s_namespace_name="team-a",job="kube-state-metrics",instance="10.244.1.3:8080",namespace="team-a",deployment="web"}
+    values: 0x30
+  - series: kube_deployment_spec_replicas{k8s_cluster_name="repro",k8s_namespace_name="team-a",job="kube-state-metrics",instance="10.244.1.3:8080",namespace="team-a",deployment="web"}
+    values: 1x30
+  - series: certmanager_certificate_expiration_timestamp_seconds{k8s_cluster_name="repro",k8s_namespace_name="cert-manager",job="cert-manager",namespace="cert-manager",pod="cert-manager-7db9fcf94d-rtf4c",exported_namespace="team-a",name="internal-mtls",issuer_kind="Issuer",issuer_name="selfsigned"}
+    values: 946857600x30
+  alert_rule_test:
+  - eval_time: 25m
+    groupname: platform-alerts.restarts
+    alertname: ContainerRestartingOften
+    exp_alerts:
+    - exp_labels: {severity: warning, k8s_cluster_name: repro, k8s_namespace_name: team-a, namespace: team-a, pod: web-7f4d8c4c6f-wmq64, container: web, alert_family: WorkloadUnhealthy}
+      exp_annotations:
+        summary: Container team-a/web-7f4d8c4c6f-wmq64/web restarted more than 5 times in 1h
+        description: A restart rate this high that is not a crash loop yet (the upstream crash-loop alert needs the container to be waiting in back-off at the moment it evaluates) still means the container cannot stay up.
+  - eval_time: 25m
+    groupname: platform-alerts.workload-absent
+    alertname: DeploymentNoAvailableReplicas
+    exp_alerts:
+    - exp_labels: {severity: critical, k8s_cluster_name: repro, k8s_namespace_name: team-a, namespace: team-a, deployment: web, workload_kind: Deployment, workload: web, alert_family: WorkloadUnhealthy, alert_resource: team-a/Deployment/web}
+      exp_annotations:
+        summary: Deployment team-a/web has no available replicas for 10m
+        description: "The Deployment wants replicas and none is available: the workload is down. Its pods' events and the ReplicaSet's conditions name why."
+  - eval_time: 25m
+    groupname: platform-alerts.certificates
+    alertname: CertificateExpiryCritical
+    exp_alerts:
+    - exp_labels: {severity: critical, k8s_cluster_name: repro, k8s_namespace_name: team-a, exported_namespace: team-a, name: internal-mtls, alert_family: CertificateExpiry, alert_resource: team-a/internal-mtls}
+      exp_annotations:
+        summary: Certificate team-a/internal-mtls expires in 1d 23h 35m 0s without having been renewed
+        description: Less than 10% of its renewal window, and less than 3 days, are left before this certificate expires (or it has expired). Whatever serves it will start failing TLS handshakes.
+
+# A non-aggregating rule whose input carries the CONTROLLER's namespace
+# (honor_labels: false) must not keep it: the label is the object's.
+- name: 'an ExternalSecret alert names the ExternalSecret namespace, not the controller one'
+  interval: 1m
+  input_series:
+  - series: externalsecret_status_condition{k8s_cluster_name="repro",k8s_namespace_name="external-secrets",job="external-secrets",namespace="external-secrets",exported_namespace="team-a",name="db-creds",condition="Ready",status="False"}
+    values: 1x30
+  alert_rule_test:
+  - eval_time: 25m
+    groupname: platform-alerts.eso
+    alertname: ESOExternalSecretNotReady
+    exp_alerts:
+    - exp_labels: {severity: warning, k8s_cluster_name: repro, k8s_namespace_name: team-a, exported_namespace: team-a, name: db-creds}
+      exp_annotations:
+        summary: ExternalSecret team-a/db-creds has not been Ready for 15m
+        description: "The ExternalSecret is not syncing: the Kubernetes Secret it owns is stale or was never created. `kubectl describe externalsecret` shows the reason: a missing remote key, a store that denies the read, or a template that does not render."
+
+# An Envoy route's alert names the ROUTE's namespace (the proxies run in
+# envoy-gateway-system); a cluster name that is not route-shaped names none.
+- name: 'an Envoy route alert names the route namespace'
+  interval: 1m
+  input_series:
+  - series: envoy_cluster_upstream_rq_xx{k8s_cluster_name="repro",k8s_namespace_name="envoy-gateway-system",job="envoy-gateway-system/envoy-proxy",namespace="envoy-gateway-system",pod="envoy-a",envoy_cluster_name="httproute/team-a/web/rule/0",envoy_response_code_class="5"}
+    values: 0+600x30
+  - series: envoy_cluster_upstream_rq_xx{k8s_cluster_name="repro",k8s_namespace_name="envoy-gateway-system",job="envoy-gateway-system/envoy-proxy",namespace="envoy-gateway-system",pod="envoy-a",envoy_cluster_name="httproute/team-a/web/rule/0",envoy_response_code_class="2"}
+    values: 0+600x30
+  alert_rule_test:
+  - eval_time: 25m
+    groupname: platform-alerts.envoy-routes
+    alertname: EnvoyRoute5xxRatioCritical
+    exp_alerts:
+    - exp_labels: {severity: critical, k8s_cluster_name: repro, k8s_namespace_name: team-a, envoy_cluster_name: httproute/team-a/web/rule/0, alert_family: EnvoyRoute5xxRatio, alert_resource: httproute/team-a/web/rule/0}
+      exp_annotations:
+        summary: "Route httproute/team-a/web/rule/0 returns more than 0.25 5xx"
+        description: "More than 0.25 of the upstream responses of this route were 5xx over 5m: the route is effectively down."
+
+# The ARC listener reports the scale set's namespace, displaced to
+# exported_namespace by the scrape's own.
+- name: 'an ARC scale set alert names the scale set namespace'
+  interval: 1m
+  input_series:
+  - series: gha_assigned_jobs{k8s_cluster_name="repro",k8s_namespace_name="arc-systems",namespace="arc-systems",exported_namespace="arc-runners-team-a",pod="listener-0",name="team-a-runners"}
+    values: 2x30
+  - series: gha_running_jobs{k8s_cluster_name="repro",k8s_namespace_name="arc-systems",namespace="arc-systems",exported_namespace="arc-runners-team-a",pod="listener-0",name="team-a-runners"}
+    values: 0x30
+  alert_rule_test:
+  - eval_time: 25m
+    groupname: platform-alerts.arc-runners
+    alertname: ARCJobsWaiting
+    exp_alerts:
+    - exp_labels: {severity: warning, k8s_cluster_name: repro, k8s_namespace_name: arc-runners-team-a, exported_namespace: arc-runners-team-a, pod: listener-0, name: team-a-runners}
+      exp_annotations:
+        summary: "2 job(s) wait for a runner of scale set team-a-runners for 5m"
+        description: "Scale set team-a-runners (listener listener-0) has had assigned jobs without a runner for 5m. Runners are not starting (no node capacity, the pool at its maximum, a registration or image-pull failure) or are stuck (see ARCRunnerStuck). Read the scale set's EphemeralRunners and the pending runner pods."
+
+# The vendored KubePodNotReady aggregates by (namespace, pod, ...) and
+# dropped the label; it is filled from `namespace`.
+- name: 'the vendored KubePodNotReady carries the namespace it aggregated away'
+  interval: 1m
+  input_series:
+  - series: kube_pod_status_phase{k8s_cluster_name="repro",k8s_namespace_name="nats",job="kube-state-metrics",instance="10.244.1.3:8080",namespace="nats",pod="nats-1",phase="Pending"}
+    values: 1x30
+  - series: kube_pod_owner{k8s_cluster_name="repro",k8s_namespace_name="nats",job="kube-state-metrics",instance="10.244.1.3:8080",namespace="nats",pod="nats-1",owner_kind="StatefulSet",owner_name="nats",owner_is_controller="true"}
+    values: 1x30
+  alert_rule_test:
+  - eval_time: 25m
+    groupname: kubernetes-apps
+    alertname: KubePodNotReady
+    exp_alerts:
+    - exp_labels: {severity: warning, k8s_cluster_name: repro, k8s_namespace_name: nats, namespace: nats, pod: nats-1, job: kube-state-metrics, workload_kind: StatefulSet, workload: nats, alert_family: WorkloadUnhealthy, alert_resource: nats/StatefulSet/nats}
+      exp_annotations:
+        summary: Pod has been in a non-ready state for more than 15 minutes.
+        description: Pod nats/nats-1 has been in a non-ready state for longer than 15 minutes on cluster repro.
+        runbook_url: https://runbooks.prometheus-operator.dev/runbooks/kubernetes/kubepodnotready
+
+# Cluster-scoped objects are unchanged: no namespace label.
+- name: 'a node alert carries no namespace'
+  interval: 1m
+  input_series:
+  - series: node_pressure_memory_waiting_seconds_total{k8s_cluster_name="repro",k8s_namespace_name="monitoring",namespace="monitoring",node="node-a",instance="10.0.0.1:9100"}
+    values: 0+60x30
+  alert_rule_test:
+  - eval_time: 25m
+    groupname: platform-alerts.node-memory-pressure
+    alertname: NodeMemoryPressureCritical
+    exp_alerts:
+    - exp_labels: {severity: critical, k8s_cluster_name: repro, node: node-a, instance: 10.0.0.1:9100, alert_family: NodeMemoryPressure, alert_resource: node-a}
+      exp_annotations:
+        summary: "Node node-a is thrashing on memory (100% of the time waiting)"
+        description: "Tasks on node node-a spent 100% of the last 2m waiting for memory (memory PSI above 0.5 for 1m). Pods on it are likely failing liveness probes. Find the pods with memory requests far below their usage and move or resize them; cordoning the node stops new pods landing on it."

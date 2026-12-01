@@ -35,6 +35,7 @@ tests:
         customresource_kind: Bucket
         namespace: team-a
         name: example-terminal
+        k8s_namespace_name: team-a
       exp_annotations:
         summary: ACK Bucket team-a/example-terminal is in a terminal state
         description: 'The Bucket example-terminal in team-a has carried the condition ACK.Terminal=True for 15m: its controller will not retry it until its spec changes. Read the condition''s message (`kubectl -n team-a get Bucket example-terminal -o yaml`), fix the spec or the AWS side it names, or delete the object. This alert resolves when the condition clears or the object is deleted.'
@@ -71,6 +72,7 @@ tests:
         k8s_cluster_name: a
         namespace: ack-system
         controller: bucket
+        k8s_namespace_name: ack-system
       exp_annotations:
         summary: ACK controller ack-system keeps failing to reconcile bucket
         description: 'The controller in ack-system has recorded reconcile errors on bucket for 15m. The resources are retried and may be failing on AWS permissions, throttling or a bad spec: the controller''s log names the resource.'

@@ -94,14 +94,15 @@ func absentGuard(sel, cur string, by ...string) string {
 func TestArgoCDAlertsRenderTheirExpressions(t *testing.T) {
 	const c = "k8s_cluster_name"
 	want := map[string]alertRow{
-		"ArgoCDAppSyncFailed": {`sum by (` + c + `, name, project, dest_server, phase) (` +
+		"ArgoCDAppSyncFailed": {`sum by (` + c + `, k8s_namespace_name, name, project, dest_server, phase) (` +
 			` increase_pure(argocd_app_sync_total{job=~"argocd-.*-metrics", phase=~"Failed|Error"}[10m]) ) > 0`, "1m", "warning"},
-		"ArgoCDAppUnhealthy": {`max by (` + c + `, name, project, dest_server, health_status) (` +
+		"ArgoCDAppUnhealthy": {`max by (` + c + `, k8s_namespace_name, name, project, dest_server, health_status) (` +
 			` argocd_app_info{job=~"argocd-.*-metrics", health_status=~"Degraded|Missing|Unknown"} )`, "15m", "warning"},
-		"ArgoCDAppOutOfSync": {`max by (` + c + `, name, project, dest_server) (` +
+		"ArgoCDAppOutOfSync": {`max by (` + c + `, k8s_namespace_name, name, project, dest_server) (` +
 			` argocd_app_info{job=~"argocd-.*-metrics", sync_status="OutOfSync"} )`, "30m", "warning"},
-		"ArgoCDClusterConnectionLost": {`min by (` + c + `, server) (argocd_cluster_connection_status{job=~"argocd-.*-metrics"}) < 1`, "5m", "critical"},
-		"ArgoCDGitFetchFailing": {`sum by (` + c + `, repo) (` +
+		"ArgoCDClusterConnectionLost": {`min by (` + c + `, k8s_namespace_name, server) (` +
+			`argocd_cluster_connection_status{job=~"argocd-.*-metrics"}) < 1`, "5m", "critical"},
+		"ArgoCDGitFetchFailing": {`sum by (` + c + `, k8s_namespace_name, repo) (` +
 			` increase_pure(argocd_git_fetch_fail_total{job=~"argocd-.*-metrics"}[10m]) ) >= 3`, "5m", "warning"},
 		"ArgoCDMetricsAbsent": {absentGuard(`argocd_app_info{job=~"argocd-.*-metrics"}`, ""), "15m", "warning"},
 	}
@@ -124,11 +125,11 @@ func TestESOAlertsRenderTheirExpressions(t *testing.T) {
 			` secretstore_status_condition{condition="Ready", status="False"} ) == 1`, "10m", "warning"},
 		"ESOClusterSecretStoreNotReady": {`max by (` + c + `, name) (` +
 			` clustersecretstore_status_condition{condition="Ready", status="False"} ) == 1`, "10m", "warning"},
-		"ESOReconcileErrors": {`sum by (` + c + `, controller) (` +
+		"ESOReconcileErrors": {`sum by (` + c + `, k8s_namespace_name, controller) (` +
 			` increase(controller_runtime_reconcile_errors_total{namespace="external-secrets"}[15m]) ) > 0`, "15m", "warning"},
-		"ESOProviderAPIErrors": {`sum by (` + c + `, provider) (` +
+		"ESOProviderAPIErrors": {`sum by (` + c + `, k8s_namespace_name, provider) (` +
 			` increase(externalsecret_provider_api_calls_count{status="error"}[10m]) ) > 0`, "10m", "warning"},
-		"ESOWorkqueueStuck": {`max by (` + c + `, name) (workqueue_depth{namespace="external-secrets"}) > 0`, "30m", "warning"},
+		"ESOWorkqueueStuck": {`max by (` + c + `, k8s_namespace_name, name) (workqueue_depth{namespace="external-secrets"}) > 0`, "30m", "warning"},
 		"ESOMetricsAbsent":  {absentGuard(`up{namespace="external-secrets"}`, ""), "15m", "warning"},
 	}
 	assert.Equal(t, want, groupAlerts(t, "golden/platform-alerts/eso.yaml", "platform-alerts.eso"))
@@ -211,10 +212,10 @@ func TestKargoControllerRulesAreOffUntilSwitchedOn(t *testing.T) {
 	got := groupAlerts(t, "golden/platform-alerts/kargo-controller.yaml", "platform-alerts.kargo")
 	assert.Len(t, got, 6)
 	assert.Equal(t, alertRow{absentGuard(`up{job="kargo-controller-metrics"}`, " == 1"), "5m", "critical"}, got["KargoControllerAbsent"])
-	assert.Equal(t, alertRow{`sum by (` + c + `, controller) (` +
+	assert.Equal(t, alertRow{`sum by (` + c + `, k8s_namespace_name, controller) (` +
 		` increase(controller_runtime_reconcile_errors_total{job="kargo-controller-metrics"}[15m]) ) > 0`, "15m", "warning"},
 		got["KargoControllerReconcileErrors"])
-	assert.Equal(t, alertRow{`max by (` + c + `, name) (workqueue_depth{job="kargo-controller-metrics"}) > 0`, "30m", "warning"},
+	assert.Equal(t, alertRow{`max by (` + c + `, k8s_namespace_name, name) (workqueue_depth{job="kargo-controller-metrics"}) > 0`, "30m", "warning"},
 		got["KargoControllerWorkqueueStuck"])
 }
 
@@ -252,7 +253,7 @@ func TestPlatformComponentAlertsKeepTheSeriesClusterLabel(t *testing.T) {
 		ack["ACKTerminalReconcileErrors"])
 	argo := groupAlerts(t, g, "platform-alerts.argocd")
 	assert.NotContains(t, argo, "ArgoCDAppOutOfSync", "outOfSync.enabled: false drops the rule")
-	assert.Equal(t, `sum by (k8s_cluster_name, repo) ( increase_pure(argocd_git_fetch_fail_total{job=~"example-argocd-.*"}[20m]) ) >= 5`,
+	assert.Equal(t, `sum by (k8s_cluster_name, k8s_namespace_name, repo) ( increase_pure(argocd_git_fetch_fail_total{job=~"example-argocd-.*"}[20m]) ) >= 5`,
 		argo["ArgoCDGitFetchFailing"].expr)
 	assert.Equal(t, "warning", argo["ArgoCDClusterConnectionLost"].severity, "the group's `severity` moved")
 }
