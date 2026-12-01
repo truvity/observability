@@ -96,7 +96,7 @@ data:
         queueURL: "https://sqs.eu-west-1.amazonaws.com/ACCOUNT/alerts"
         waitTimeSeconds: 20
         maxMessages: 10
-        visibilityTimeoutSeconds: 60
+        visibilityTimeoutSeconds: 300
         concurrency: 2
         confirmSubscriptions: true
 
@@ -148,7 +148,7 @@ spec:
         # ConfigMap edit lands on disk and the running process keeps the
         # configuration it read at startup — a values change that
         # applied, synced, and did nothing.
-        alert-ingress/config-checksum: 5bef8514602d1364edec19206495d8eadf6e6f9a51c7cc41de18e94e5ed4883c
+        alert-ingress/config-checksum: fad28c9c2d4fe01bededeed1c3395e49f177d1ea342badbeb83165de959829cf
     spec:
       serviceAccountName: alert-ingress
       automountServiceAccountToken: false

@@ -403,7 +403,7 @@ input:
     region: ""                    # derived from the URL when empty
     waitTimeSeconds: 20           # long polling, 0-20
     maxMessages: 10               # 1-10 per receive
-    visibilityTimeoutSeconds: 60  # a failed message returns after this
+    visibilityTimeoutSeconds: 300 # a failed message returns after this
     concurrency: 1                # polling workers per pod
 ```
 
@@ -490,12 +490,31 @@ for example 100 with a 300 s visibility timeout, which is about 8 hours of
 retries, so that an Alertmanager outage does not push real alerts into the
 dead-letter queue; what does arrive there is then mostly the rejected-but-kept
 messages above. The queue's owner should alarm on the dead-letter queue's depth.
-Keep the visibility timeout above how long a batch can take to deliver
-(`maxMessages` times Alertmanager's 10s timeout, in the worst case).
+
+**Visibility timeout and the heartbeat.** The consumer sends
+`visibilityTimeoutSeconds` (default 300) on every receive, and SQS applies the
+request's value to the messages it returns; the queue's own visibility timeout is
+used only when a receive omits it. Changing the queue attribute alone therefore
+does not change what the consumer does: set `input.sqs.visibilityTimeoutSeconds`.
+A batch is handled one message at a time, and every message's clock starts at the
+receive, so a batch of `maxMessages` slow deliveries can take longer than the
+timeout. To keep such a batch from being delivered to a second consumer while it
+is still being worked on, the consumer extends every message it still holds
+(the one being delivered and the ones waiting behind it) with
+`ChangeMessageVisibility`, back to the full timeout, every half of the timeout.
+A message stops being extended as soon as it is deleted or has been finished with
+(for example when Alertmanager did not accept it, so it is left to return). The
+extension needs `sqs:ChangeMessageVisibility`; if the call fails (for example
+the role does not have it yet), the failure is logged at warn level and counted
+in `alert_ingress_sqs_visibility_extension_errors_total`, processing and deletion
+go on unchanged, and that message is not extended again. So the image can be
+rolled out before the policy; without the permission the batch behaves as it did
+before the heartbeat, which is why the timeout should still exceed a batch's
+worst case (`maxMessages` times Alertmanager's 10s timeout).
 
 **IAM** for the pod's role, on the queue: `sqs:ReceiveMessage`,
-`sqs:DeleteMessage`, `sqs:GetQueueAttributes`; plus `kms:Decrypt` on the key when
-the queue uses SSE-KMS with a customer key.
+`sqs:DeleteMessage`, `sqs:ChangeMessageVisibility`, `sqs:GetQueueAttributes`; plus
+`kms:Decrypt` on the key when the queue uses SSE-KMS with a customer key.
 
 ### Provisioning the queue with deploy/pulumi/alertqueue
 
@@ -530,7 +549,8 @@ policy, and one queue policy that allows `sqs:SendMessage` from
 `sns.amazonaws.com` only when `aws:SourceArn` is one of `TopicARNs`. Outputs:
 `QueueARN`, `QueueURL` (the value for `input.sqs.queueURL`), `DeadLetterQueueARN`
 and `ConsumerPolicy`, an IAM policy document (JSON) for the polling role:
-`sqs:ReceiveMessage`, `sqs:DeleteMessage`, `sqs:GetQueueAttributes` on the queue,
+`sqs:ReceiveMessage`, `sqs:DeleteMessage`, `sqs:ChangeMessageVisibility`,
+`sqs:GetQueueAttributes` on the queue,
 plus `kms:Decrypt` on the key when `KMSKeyARN` is set. Attach it to the role
 the chart's ServiceAccount assumes. The package creates no role and no Pod
 Identity association, and no SNS subscription: the owner of each topic
@@ -573,7 +593,8 @@ and metrics; the public route to the webhook can be removed.
 
 **Metrics.** `alert_ingress_sqs_received_total`, `_processed_total`,
 `_deleted_total`, `_failed_total` (left for retry), `_rejected_total{reason}`,
-`_receive_errors_total`, `_delete_errors_total`, and the gauge
+`_receive_errors_total`, `_delete_errors_total`, `_visibility_extensions_total`,
+`_visibility_extension_errors_total` (a failed heartbeat; see above), and the gauge
 `alert_ingress_sqs_confirmed_total`, `alert_ingress_sqs_oldest_message_age_seconds` (by `SentTimestamp`, 0 after an
 empty receive). A queue rejection is also counted in
 `alert_ingress_rejected_total{reason}`. Two rules, both off by default and

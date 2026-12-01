@@ -219,7 +219,7 @@ func TestConsumerPolicyGolden(t *testing.T) {
 	doc, err := ConsumerPolicyDocument(q, "")
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"Version":"2012-10-17","Statement":[{"Sid":"ConsumeAlertQueue","Effect":"Allow",
-"Action":["sqs:ReceiveMessage","sqs:DeleteMessage","sqs:GetQueueAttributes"],"Resource":"`+q+`"}]}`, doc)
+"Action":["sqs:ReceiveMessage","sqs:DeleteMessage","sqs:ChangeMessageVisibility","sqs:GetQueueAttributes"],"Resource":"`+q+`"}]}`, doc)
 
 	doc, err = ConsumerPolicyDocument(q, keyARN)
 	require.NoError(t, err)
