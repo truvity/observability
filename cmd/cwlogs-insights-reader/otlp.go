@@ -5,15 +5,26 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"log/slog"
+	"mime"
 	"net/http"
+	"strings"
 	"time"
 
 	collogs "go.opentelemetry.io/proto/otlp/collector/logs/v1"
 	commonpb "go.opentelemetry.io/proto/otlp/common/v1"
 	logspb "go.opentelemetry.io/proto/otlp/logs/v1"
 	resourcepb "go.opentelemetry.io/proto/otlp/resource/v1"
+	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 )
+
+// maxResponseBytes bounds how much of a collector's answer is read. A
+// partial-success answer is a count and one message.
+const maxResponseBytes = 1 << 20
+
+// maxLoggedMessage bounds the receiver's error_message in a log line.
+const maxLoggedMessage = 1024
 
 // OTLPSink posts events as OTLP/HTTP protobuf to the collector in the same pod.
 //
@@ -21,6 +32,15 @@ import (
 // aws.region, cloudwatch.log.group.name and cloudwatch.log.stream, the event
 // text as the body, the event time as the record timestamp. The collector's
 // filter and transform processors are therefore the same in both read modes.
+//
+// A 2xx answer can carry a `partial_success`: the receiver accepted the
+// request but dropped `rejected_log_records` of it, with an `error_message`.
+// OTLP forbids retrying such a request, so the batch is not re-sent and the
+// reader's position still advances; what the sink does is make the loss
+// visible, once per answer: the rejected count in
+// `cwlogs_insights_otlp_rejected_records_total`, a warning-only answer (a
+// message with nothing rejected) in `cwlogs_insights_otlp_warnings_total`,
+// and the message in a warn-level log line. Metrics and Logger are optional.
 type OTLPSink struct {
 	URL      string
 	Region   string
@@ -28,6 +48,16 @@ type OTLPSink struct {
 	HTTP     *http.Client
 	Retries  int
 	Sleep    func(ctx context.Context, d time.Duration) error
+	Metrics  *Metrics
+	Logger   *slog.Logger
+}
+
+// PartialSuccess is what a 2xx answer reported beyond plain success.
+type PartialSuccess struct {
+	// Rejected is rejected_log_records: records the receiver dropped.
+	Rejected int64
+	// Message is error_message: the receiver's explanation or warning.
+	Message string
 }
 
 func str(k, v string) *commonpb.KeyValue {
@@ -80,7 +110,12 @@ func (s *OTLPSink) Emit(ctx context.Context, events []Event) error {
 	var last error
 
 	for attempt := 0; attempt < s.Retries; attempt++ {
-		if last = s.post(ctx, body); last == nil {
+		ps, err := s.post(ctx, body)
+		if last = err; last == nil {
+			// Accounted here, after the attempt that succeeded, and never for a
+			// failed attempt: a retried request is counted once.
+			s.report(ps, len(events))
+
 			return nil
 		}
 
@@ -94,26 +129,98 @@ func (s *OTLPSink) Emit(ctx context.Context, events []Event) error {
 	return last
 }
 
-func (s *OTLPSink) post(ctx context.Context, body []byte) error {
+// report makes a partial-success answer visible. A plain success is silent.
+func (s *OTLPSink) report(ps PartialSuccess, sent int) {
+	rejected := max(ps.Rejected, 0)
+
+	if rejected == 0 && ps.Message == "" {
+		return
+	}
+
+	msg := ps.Message
+	if len(msg) > maxLoggedMessage {
+		msg = msg[:maxLoggedMessage] + "..."
+	}
+
+	if rejected > 0 {
+		if s.Metrics != nil {
+			s.Metrics.otlpRejected.Add(float64(rejected))
+		}
+
+		if s.Logger != nil {
+			s.Logger.Warn("collector rejected log records (partial success, not retried)",
+				"rejected", rejected, "sent", sent, "error_message", msg)
+		}
+
+		return
+	}
+
+	if s.Metrics != nil {
+		s.Metrics.otlpWarnings.Inc()
+	}
+
+	if s.Logger != nil {
+		s.Logger.Warn("collector accepted the records with a warning (partial success)",
+			"sent", sent, "error_message", msg)
+	}
+}
+
+func (s *OTLPSink) post(ctx context.Context, body []byte) (PartialSuccess, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.URL, bytes.NewReader(body))
 	if err != nil {
-		return err
+		return PartialSuccess{}, err
 	}
 
 	req.Header.Set("Content-Type", "application/x-protobuf")
 
 	resp, err := s.HTTP.Do(req)
 	if err != nil {
-		return err
+		return PartialSuccess{}, err
 	}
 
 	defer func() { _ = resp.Body.Close() }()
 
-	_, _ = io.Copy(io.Discard, resp.Body)
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
 
 	if resp.StatusCode/100 != 2 {
-		return fmt.Errorf("collector answered %s", resp.Status)
+		return PartialSuccess{}, fmt.Errorf("collector answered %s", resp.Status)
 	}
 
-	return nil
+	// The request was accepted. An answer that cannot be read is never an
+	// error: failing here would re-send a batch the receiver already took.
+	ps, err := decodeResponse(resp.Header.Get("Content-Type"), raw)
+	if err != nil && s.Logger != nil {
+		s.Logger.Warn("collector answered 2xx with a body that is not an ExportLogsServiceResponse", "error", err.Error())
+	}
+
+	return ps, nil
+}
+
+// decodeResponse reads the partial_success of a 2xx ExportLogsServiceResponse:
+// protobuf (the encoding of the request, and the default), or JSON when the
+// content type says so. An empty body is a plain success.
+func decodeResponse(contentType string, raw []byte) (PartialSuccess, error) {
+	if len(raw) == 0 {
+		return PartialSuccess{}, nil
+	}
+
+	var resp collogs.ExportLogsServiceResponse
+
+	mt, _, _ := mime.ParseMediaType(contentType)
+
+	var err error
+	if mt == "application/json" || strings.HasSuffix(mt, "+json") {
+		err = protojson.UnmarshalOptions{DiscardUnknown: true}.Unmarshal(raw, &resp)
+	} else {
+		err = proto.Unmarshal(raw, &resp)
+	}
+
+	if err != nil {
+		return PartialSuccess{}, err
+	}
+
+	return PartialSuccess{
+		Rejected: resp.GetPartialSuccess().GetRejectedLogRecords(),
+		Message:  resp.GetPartialSuccess().GetErrorMessage(),
+	}, nil
 }

@@ -1,0 +1,12 @@
+# groups.cloudwatchInsights: the reader's OTLP rejected-record counter.
+groups:
+  backups:
+    enabled: false
+  writePath:
+    enabled: false
+  volumes:
+    enabled: false
+  storeLimits:
+    enabled: false
+  cloudwatchInsights:
+    enabled: true

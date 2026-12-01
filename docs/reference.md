@@ -699,6 +699,31 @@ Alerts: `ACKControllerDown`, `ACKControllerReplicaDown`,
 `ACKResourceConditionsAbsent` (on with `terminalCondition`),
 `ACKTerminalReconcileErrors` (opt-in), `ACKReconcilePanics`.
 
+### `groups.cloudwatchInsights`
+
+Off by default. For an `observability-emitters` `cloudwatchLogs.readMode:
+insights` reader. An OTLP receiver may answer HTTP 200 and still drop some or
+all of a request's records (`partial_success.rejected_log_records`). The OTLP
+specification forbids retrying such a request, so the reader moves on and the
+records are not in the log store; this group is the signal. It reads
+`cwlogs_insights_otlp_rejected_records_total`, which the reader exports from
+its start (at 0), scraped by the `podMonitor` that `readMode: insights` adds.
+
+| Value | Type | Default | What it does |
+|---|---|---|---|
+| `enabled` | bool | `false` | Renders the group. |
+| `window` | duration | `15m` | Look-back: the alert stays this long after the last rejection. |
+| `for` | duration | `0s` | Hold time. A rejected record is already lost. |
+| `severity` | enum | `warning` | Severity of `CloudWatchInsightsRecordsRejected`. |
+| `keepClusterLabel` | bool | `false` | As `groups.pendingPods.keepClusterLabel`. |
+
+Alert: `CloudWatchInsightsRecordsRejected`, one per reader pod, when the counter
+rose within `window`. The receiver's `error_message` is in the reader's log
+(level warn), not in a label. The warning-only counter
+`cwlogs_insights_otlp_warnings_total` has no alert (nothing was lost); query
+it, or `increase(cwlogs_insights_otlp_warnings_total[1h]) > 0`, if a warning
+matters to you.
+
 ### `groups.upstream` — the vendored upstream rule pack (0.70.0)
 
 Off by default. The rule groups that `victoria-metrics-k8s-stack`'s sync Job
@@ -1668,8 +1693,28 @@ set, Insights having none. The role needs `logs:StartQuery` on the group and
 (about USD 0.005 per GB); every poll scans the window's bytes, so with the
 default overlap (3m) and poll interval (2m) each event is scanned about 2.5 times (4 times at 1m). Series:
 `cwlogs_insights_events_total`, `_windows_total{result}`, `_throttled_total`,
-`_window_splits_total`, `_truncated_total`, `_watermark_timestamp_seconds`,
+`_window_splits_total`, `_truncated_total`, `_otlp_rejected_records_total`,
+`_otlp_warnings_total`, `_watermark_timestamp_seconds`,
 `_last_success_timestamp_seconds`.
+
+`_events_total` counts the events handed to the collector, rejected or not.
+The collector can answer HTTP 200 with a `partial_success`: it took the
+request but dropped `rejected_log_records` of it, with an `error_message`. The
+OTLP specification forbids retrying such a request, so the reader does not:
+the batch counts as delivered, its `@ptr` values go into the state file and
+the read position advances. What the reader does is report the answer, once
+per request (a request retried after a 503 is counted by the answer that was
+accepted): `_otlp_rejected_records_total` adds the rejected count (no label;
+the free-form message would be unbounded) and a warn-level log line carries
+`error_message`, `rejected` and `sent`. An answer with a message and nothing
+rejected is a warning, not a loss: `_otlp_warnings_total` and the same warn
+line, no rejected count. An empty or unreadable 2xx body is plain success
+(an unreadable one is logged), never a reason to re-send. The alert is
+`platform-alerts` `groups.cloudwatchInsights`. The answer gives a count, not
+the identities of the rejected records, so replaying a window (clear the state
+file, or move the position back) sends every event in it again, including the
+ones the receiver accepted: expect duplicates in the log store, and prefer
+fixing the cause of the rejection over a replay.
 
 The failed authentications of an EKS cluster (the shape `groups.authFailures`
 reads):

@@ -2757,6 +2757,44 @@ spec:
             {{- with (include "platform-alerts.runbook" (dict "root" $ "alert" "ARCJobStartupSlow")) }}{{ . | nindent 12 }}{{- end }}
         {{- end }}
     {{- end }}
+    {{- if .Values.groups.cloudwatchInsights.enabled }}
+    {{- $g := .Values.groups.cloudwatchInsights }}
+    {{- $omit := ternary $.Values.clusterLabel "" (and $g.keepClusterLabel (ne $.Values.clusterLabel "")) }}
+    - name: platform-alerts.cloudwatch-insights
+      interval: {{ .Values.interval }}
+      rules:
+        # Log records an OTLP receiver dropped while answering HTTP 200.
+        #
+        # `cwlogs_insights_otlp_rejected_records_total` is the reader's
+        # sum of `partial_success.rejected_log_records` over the requests
+        # the collector accepted. OTLP forbids retrying a partial success,
+        # so the reader advances past the batch and the dropped records
+        # are gone from the log store: this is the only signal. The series
+        # is a plain counter, exported at 0 from the reader's start, so
+        # the first rejection of a pod's life is a rise, not a new series.
+        # One alert per reader pod (a StatefulSet pod keeps its name).
+        - alert: CloudWatchInsightsRecordsRejected
+          expr: >-
+            sum by ({{ $b }}namespace, pod) (increase(cwlogs_insights_otlp_rejected_records_total[{{ $g.window }}])) > 0
+          for: {{ $g.for }}
+          labels:
+            {{- include "platform-alerts.labels" (dict "root" $ "ns" $nsN "severity" $g.severity "omit" $omit) | nindent 12 }}
+          annotations:
+            summary: "The collector rejected log records read by {{`{{ $labels.pod }}`}} from CloudWatch Logs Insights"
+            description: >-
+              The collector behind CloudWatch Logs Insights reader
+              {{`{{ $labels.namespace }}`}}/{{`{{ $labels.pod }}`}} answered
+              HTTP 200 and reported about {{`{{ $value | humanize }}`}} log
+              records as rejected in the last {{ $g.window }}. They were
+              not retried (OTLP forbids it) and are not in the log store. The
+              reader's log has one warn line per answer with the receiver's
+              `error_message`; the count says how many, not which. Fix the
+              cause (a processor or exporter refusing the records). The
+              answer carries a count, not the records' identities, so a replay
+              of the window would send the records the receiver did accept a
+              second time.
+            {{- with (include "platform-alerts.runbook" (dict "root" $ "alert" "CloudWatchInsightsRecordsRejected")) }}{{ . | nindent 12 }}{{- end }}
+    {{- end }}
 {{- end }}
 {{- if or .Values.groups.podSecurity.enabled .Values.groups.podSecurityAudit.enabled .Values.groups.authFailures.enabled }}
 ---
