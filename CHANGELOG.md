@@ -4,7 +4,7 @@ Prose bullets, written for the consumer: what changes in the render, what
 must be done first, and whether a default moved. Newest first, one
 `## vX.Y.Z` heading per tag.
 
-## Unreleased
+## v0.116.0
 
 - **Behavioural rule tests (`just rules-test`, part of `just test` and CI).** Every `tests/rules/<chart>/<case>/` renders its `values.yaml`, extracts the VMRule groups into a plain rule file and evaluates them with `vmalert-tool unittest` (devbox.json now pins `victoriametrics` 1.152.0, the version the stack runs). Until now rules were only linted, parsed and compared against goldens, never evaluated against failure time series. Contract: tests/rules/README.md. `rulecheck rulefile` is the extractor.
 - **Behaviour change** (#509) `platform-alerts` `CronJobNotSucceeding` also fires for a CronJob that has NEVER succeeded, once it is older than `groups.backups.firstRunGrace` (new key, default empty: `maxSuccessAge`), aged from `kube_cronjob_created`. kube-state-metrics emits no last-success series until the first success, so a backup that never once ran was silent forever. Suspended and `excludeCronjobs` CronJobs are still skipped. Give a long-cadence CronJob its own grace or exclude it. The stack's own `MetricStoreSnapshotOlderThanWindow`, `LogStoreSnapshotOlderThanWindow` and `TraceStoreSnapshotOlderThanWindow` (in `observability-stack` and `observability-alerting`) fall back the same way: a backup CronJob older than its `maxAge` with no success fires after `for`. New key, refused by an older chart's schema: gate its use on the pin.
