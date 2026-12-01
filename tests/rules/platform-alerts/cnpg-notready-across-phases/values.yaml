@@ -1,0 +1,13 @@
+# groups.cnpg with its defaults (for 15m). No store: the other default
+# groups that need one are off.
+groups:
+  backups:
+    enabled: false
+  writePath:
+    enabled: false
+  volumes:
+    enabled: false
+  storeLimits:
+    enabled: false
+  cnpg:
+    enabled: true

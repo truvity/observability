@@ -1,0 +1,82 @@
+# ContainerRestartingSlowly against kube-state-metrics' restart counter.
+# Issue #531: the rule counted restarts in the 6h window, so a short burst
+# (a dependency down for a few minutes, the container restarting four times
+# within minutes and then running) read as a slow crash loop for the six
+# hours after it. It now counts the 30m sub-windows of the 6h window that
+# saw a restart: a burst lands in one or two, a slow loop in more than 3.
+rule_files:
+- rules.yaml
+evaluation_interval: 1m
+tests:
+- name: '#531: four restarts in three minutes, then stable: not a slow crash loop'
+  interval: 1m
+  input_series:
+  - series: kube_pod_container_status_restarts_total{k8s_cluster_name="repro",job="kube-state-metrics",namespace="team-b",pod="api",container="api",uid="u1"}
+    values: 0 1 2 3 4x400
+  alert_rule_test:
+  - eval_time: 40m
+    groupname: platform-alerts.restarts
+    alertname: ContainerRestartingSlowly
+    exp_alerts: []
+  - eval_time: 5h
+    groupname: platform-alerts.restarts
+    alertname: ContainerRestartingSlowly
+    exp_alerts: []
+- name: 'a burst straddling a sub-window boundary, then stable: not a slow crash loop'
+  interval: 1m
+  input_series:
+  - series: kube_pod_container_status_restarts_total{k8s_cluster_name="repro",job="kube-state-metrics",namespace="team-b",pod="api",container="api",uid="u1"}
+    values: 0x27 1 2 3 4 5 6x400
+  alert_rule_test:
+  - eval_time: 1h
+    groupname: platform-alerts.restarts
+    alertname: ContainerRestartingSlowly
+    exp_alerts: []
+  - eval_time: 5h
+    groupname: platform-alerts.restarts
+    alertname: ContainerRestartingSlowly
+    exp_alerts: []
+- name: 'control: one restart every 90 minutes is a slow crash loop'
+  interval: 1m
+  input_series:
+  - series: kube_pod_container_status_restarts_total{k8s_cluster_name="repro",job="kube-state-metrics",namespace="team-b",pod="api",container="api",uid="u1"}
+    values: 0x90 1x90 2x90 3x90 4x90
+  alert_rule_test:
+  - eval_time: 330m
+    groupname: platform-alerts.restarts
+    alertname: ContainerRestartingSlowly
+    exp_alerts: []
+  - eval_time: 420m
+    groupname: platform-alerts.restarts
+    alertname: ContainerRestartingSlowly
+    exp_alerts:
+    - exp_labels: {severity: warning, k8s_cluster_name: repro, namespace: team-b, pod: api, container: api}
+      exp_annotations:
+        summary: Container team-b/api/api restarted in more than 3 separate 30m periods within 6h
+        description: The container keeps dying and coming back, slowly enough that the crash-loop alerts never fire. Check `kubectl logs --previous` and the last termination reason and exit code of the container.
+- name: 'a slow crash loop in an excluded namespace (ci-.*) does not fire'
+  interval: 1m
+  input_series:
+  - series: kube_pod_container_status_restarts_total{k8s_cluster_name="repro",job="kube-state-metrics",namespace="ci-runners",pod="runner",container="runner",uid="u2"}
+    values: 0x90 1x90 2x90 3x90 4x90
+  alert_rule_test:
+  - eval_time: 420m
+    groupname: platform-alerts.restarts
+    alertname: ContainerRestartingSlowly
+    exp_alerts: []
+- name: 'two kube-state-metrics replicas report the slow loop: one alert'
+  interval: 1m
+  input_series:
+  - series: kube_pod_container_status_restarts_total{k8s_cluster_name="repro",job="kube-state-metrics",instance="10.0.0.1:8080",namespace="team-b",pod="api",container="api",uid="u1"}
+    values: 0x90 1x90 2x90 3x90 4x90
+  - series: kube_pod_container_status_restarts_total{k8s_cluster_name="repro",job="kube-state-metrics",instance="10.0.0.2:8080",namespace="team-b",pod="api",container="api",uid="u1"}
+    values: 0x90 1x90 2x90 3x90 4x90
+  alert_rule_test:
+  - eval_time: 420m
+    groupname: platform-alerts.restarts
+    alertname: ContainerRestartingSlowly
+    exp_alerts:
+    - exp_labels: {severity: warning, k8s_cluster_name: repro, namespace: team-b, pod: api, container: api}
+      exp_annotations:
+        summary: Container team-b/api/api restarted in more than 3 separate 30m periods within 6h
+        description: The container keeps dying and coming back, slowly enough that the crash-loop alerts never fire. Check `kubectl logs --previous` and the last termination reason and exit code of the container.

@@ -1,0 +1,186 @@
+# CNPGClusterNotReady with the series kube-state-metrics exports for a
+# CloudNativePG Cluster (observability-emitters' `cnpg` custom-resource-state
+# block: `phase` and `reason` are labels, so a phase change starts a new
+# series and the scrape marks the old one stale). Issue #534: the hold was
+# per phase, so every phase change while Ready stayed False restarted the
+# 15m `for` (and resolved a firing alert). The hold is now per Cluster; the
+# current phase is in the text, read at render time.
+rule_files:
+- rules.yaml
+evaluation_interval: 1m
+tests:
+- name: '#534 captured: a second fault 10m into the degradation pages 15m after Ready went False'
+  # CloudNativePG 1.30.2 in a kind lab: a replica lost with its volume
+  # cannot be rebuilt (phase "Creating a new replica"); 10 minutes later the
+  # primary is reclaimed (phase "Failing over"), which then stays.
+  interval: 1m
+  input_series:
+  - series: 'cnpg_cluster_status_condition{k8s_cluster_name="a",customresource_group="postgresql.cnpg.io",customresource_kind="Cluster",customresource_version="v1",namespace="team-a",cluster="pg",reason="ClusterIsNotReady",type="Ready",phase="Creating a new replica"}'
+    values: '0 0 0 0 0 0 0 0 0 0 stale _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _'
+  - series: 'cnpg_cluster_status_condition{k8s_cluster_name="a",customresource_group="postgresql.cnpg.io",customresource_kind="Cluster",customresource_version="v1",namespace="team-a",cluster="pg",reason="ClusterIsNotReady",type="Ready",phase="Failing over"}'
+    values: '_ _ _ _ _ _ _ _ _ _ 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0'
+  alert_rule_test:
+  - eval_time: 14m
+    groupname: platform-alerts.cnpg
+    alertname: CNPGClusterNotReady
+    exp_alerts: []
+  - eval_time: 16m
+    groupname: platform-alerts.cnpg
+    alertname: CNPGClusterNotReady
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        k8s_cluster_name: a
+        namespace: team-a
+        cluster: pg
+      exp_annotations:
+        summary: 'CloudNativePG Cluster team-a/pg has not been Ready for 15m (phase: Failing over)'
+        description: 'The Cluster object''s Ready condition has been False or Unknown for 15m, through any phase changes; its current phase is "Failing over" on cluster a. The instances can all be up and serving while this holds, so the database may look healthy. First look: `kubectl -n team-a get cluster.postgresql.cnpg.io pg -o yaml` (status.phase, status.phaseReason, status.conditions), then the CloudNativePG operator''s logs for this Cluster.'
+  - eval_time: 26m
+    groupname: platform-alerts.cnpg
+    alertname: CNPGClusterNotReady
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        k8s_cluster_name: a
+        namespace: team-a
+        cluster: pg
+      exp_annotations:
+        summary: 'CloudNativePG Cluster team-a/pg has not been Ready for 15m (phase: Failing over)'
+        description: 'The Cluster object''s Ready condition has been False or Unknown for 15m, through any phase changes; its current phase is "Failing over" on cluster a. The instances can all be up and serving while this holds, so the database may look healthy. First look: `kubectl -n team-a get cluster.postgresql.cnpg.io pg -o yaml` (status.phase, status.phaseReason, status.conditions), then the CloudNativePG operator''s logs for this Cluster.'
+  - eval_time: 50m
+    groupname: platform-alerts.cnpg
+    alertname: CNPGClusterNotReady
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        k8s_cluster_name: a
+        namespace: team-a
+        cluster: pg
+      exp_annotations:
+        summary: 'CloudNativePG Cluster team-a/pg has not been Ready for 15m (phase: Failing over)'
+        description: 'The Cluster object''s Ready condition has been False or Unknown for 15m, through any phase changes; its current phase is "Failing over" on cluster a. The instances can all be up and serving while this holds, so the database may look healthy. First look: `kubectl -n team-a get cluster.postgresql.cnpg.io pg -o yaml` (status.phase, status.phaseReason, status.conditions), then the CloudNativePG operator''s logs for this Cluster.'
+- name: '#534 constructed: a new phase every 10 minutes, Ready False for an hour, pages at 15m and never resolves'
+  interval: 1m
+  input_series:
+  - series: 'cnpg_cluster_status_condition{k8s_cluster_name="a",customresource_group="postgresql.cnpg.io",customresource_kind="Cluster",customresource_version="v1",namespace="team-a",cluster="pg",reason="ClusterIsNotReady",type="Ready",phase="Waiting for the instances to become active"}'
+    values: '0 0 0 0 0 0 0 0 0 0 stale _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 0 0 0 0 0 0 0 0 0 0 stale _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _'
+  - series: 'cnpg_cluster_status_condition{k8s_cluster_name="a",customresource_group="postgresql.cnpg.io",customresource_kind="Cluster",customresource_version="v1",namespace="team-a",cluster="pg",reason="ClusterIsNotReady",type="Ready",phase="Creating a new replica"}'
+    values: '_ _ _ _ _ _ _ _ _ _ 0 0 0 0 0 0 0 0 0 0 stale _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 0 0 0 0 0 0 0 0 0 0 stale _ _ _ _ _ _ _ _ _ _'
+  - series: 'cnpg_cluster_status_condition{k8s_cluster_name="a",customresource_group="postgresql.cnpg.io",customresource_kind="Cluster",customresource_version="v1",namespace="team-a",cluster="pg",reason="ClusterIsNotReady",type="Ready",phase="Failing over"}'
+    values: '_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 0 0 0 0 0 0 0 0 0 0 stale _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 0 0 0 0 0 0 0 0 0 0 0'
+  alert_rule_test:
+  - eval_time: 16m
+    groupname: platform-alerts.cnpg
+    alertname: CNPGClusterNotReady
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        k8s_cluster_name: a
+        namespace: team-a
+        cluster: pg
+      exp_annotations:
+        summary: 'CloudNativePG Cluster team-a/pg has not been Ready for 15m (phase: Creating a new replica)'
+        description: 'The Cluster object''s Ready condition has been False or Unknown for 15m, through any phase changes; its current phase is "Creating a new replica" on cluster a. The instances can all be up and serving while this holds, so the database may look healthy. First look: `kubectl -n team-a get cluster.postgresql.cnpg.io pg -o yaml` (status.phase, status.phaseReason, status.conditions), then the CloudNativePG operator''s logs for this Cluster.'
+  - eval_time: 25m
+    groupname: platform-alerts.cnpg
+    alertname: CNPGClusterNotReady
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        k8s_cluster_name: a
+        namespace: team-a
+        cluster: pg
+      exp_annotations:
+        summary: 'CloudNativePG Cluster team-a/pg has not been Ready for 15m (phase: Failing over)'
+        description: 'The Cluster object''s Ready condition has been False or Unknown for 15m, through any phase changes; its current phase is "Failing over" on cluster a. The instances can all be up and serving while this holds, so the database may look healthy. First look: `kubectl -n team-a get cluster.postgresql.cnpg.io pg -o yaml` (status.phase, status.phaseReason, status.conditions), then the CloudNativePG operator''s logs for this Cluster.'
+  - eval_time: 35m
+    groupname: platform-alerts.cnpg
+    alertname: CNPGClusterNotReady
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        k8s_cluster_name: a
+        namespace: team-a
+        cluster: pg
+      exp_annotations:
+        summary: 'CloudNativePG Cluster team-a/pg has not been Ready for 15m (phase: Waiting for the instances to become active)'
+        description: 'The Cluster object''s Ready condition has been False or Unknown for 15m, through any phase changes; its current phase is "Waiting for the instances to become active" on cluster a. The instances can all be up and serving while this holds, so the database may look healthy. First look: `kubectl -n team-a get cluster.postgresql.cnpg.io pg -o yaml` (status.phase, status.phaseReason, status.conditions), then the CloudNativePG operator''s logs for this Cluster.'
+  - eval_time: 55m
+    groupname: platform-alerts.cnpg
+    alertname: CNPGClusterNotReady
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        k8s_cluster_name: a
+        namespace: team-a
+        cluster: pg
+      exp_annotations:
+        summary: 'CloudNativePG Cluster team-a/pg has not been Ready for 15m (phase: Failing over)'
+        description: 'The Cluster object''s Ready condition has been False or Unknown for 15m, through any phase changes; its current phase is "Failing over" on cluster a. The instances can all be up and serving while this holds, so the database may look healthy. First look: `kubectl -n team-a get cluster.postgresql.cnpg.io pg -o yaml` (status.phase, status.phaseReason, status.conditions), then the CloudNativePG operator''s logs for this Cluster.'
+- name: 'a short not-Ready blip (10m) across a phase change does not page; Ready again resolves'
+  interval: 1m
+  input_series:
+  - series: 'cnpg_cluster_status_condition{k8s_cluster_name="a",customresource_group="postgresql.cnpg.io",customresource_kind="Cluster",customresource_version="v1",namespace="team-a",cluster="pg",reason="ClusterIsNotReady",type="Ready",phase="Switchover in progress"}'
+    values: '0 0 0 0 0 stale _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _'
+  - series: 'cnpg_cluster_status_condition{k8s_cluster_name="a",customresource_group="postgresql.cnpg.io",customresource_kind="Cluster",customresource_version="v1",namespace="team-a",cluster="pg",reason="ClusterIsNotReady",type="Ready",phase="Waiting for the instances to become active"}'
+    values: '_ _ _ _ _ 0 0 0 0 0 stale _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _'
+  - series: 'cnpg_cluster_status_condition{k8s_cluster_name="a",customresource_group="postgresql.cnpg.io",customresource_kind="Cluster",customresource_version="v1",namespace="team-a",cluster="pg",reason="ClusterIsReady",type="Ready",phase="Cluster in healthy state"}'
+    values: '_ _ _ _ _ _ _ _ _ _ 1x50'
+  alert_rule_test:
+  - eval_time: 9m
+    groupname: platform-alerts.cnpg
+    alertname: CNPGClusterNotReady
+    exp_alerts: []
+  - eval_time: 20m
+    groupname: platform-alerts.cnpg
+    alertname: CNPGClusterNotReady
+    exp_alerts: []
+  - eval_time: 40m
+    groupname: platform-alerts.cnpg
+    alertname: CNPGClusterNotReady
+    exp_alerts: []
+- name: 'not Ready for 20m then Ready: fires, then resolves'
+  interval: 1m
+  input_series:
+  - series: 'cnpg_cluster_status_condition{k8s_cluster_name="a",customresource_group="postgresql.cnpg.io",customresource_kind="Cluster",customresource_version="v1",namespace="team-a",cluster="pg",reason="ClusterIsNotReady",type="Ready",phase="Creating a new replica"}'
+    values: '0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 stale _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _'
+  - series: 'cnpg_cluster_status_condition{k8s_cluster_name="a",customresource_group="postgresql.cnpg.io",customresource_kind="Cluster",customresource_version="v1",namespace="team-a",cluster="pg",reason="ClusterIsReady",type="Ready",phase="Cluster in healthy state"}'
+    values: '_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 1x40'
+  alert_rule_test:
+  - eval_time: 18m
+    groupname: platform-alerts.cnpg
+    alertname: CNPGClusterNotReady
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        k8s_cluster_name: a
+        namespace: team-a
+        cluster: pg
+      exp_annotations:
+        summary: 'CloudNativePG Cluster team-a/pg has not been Ready for 15m (phase: Creating a new replica)'
+        description: 'The Cluster object''s Ready condition has been False or Unknown for 15m, through any phase changes; its current phase is "Creating a new replica" on cluster a. The instances can all be up and serving while this holds, so the database may look healthy. First look: `kubectl -n team-a get cluster.postgresql.cnpg.io pg -o yaml` (status.phase, status.phaseReason, status.conditions), then the CloudNativePG operator''s logs for this Cluster.'
+  - eval_time: 25m
+    groupname: platform-alerts.cnpg
+    alertname: CNPGClusterNotReady
+    exp_alerts: []
+- name: 'two kube-state-metrics replicas (two instance labels): one alert'
+  interval: 1m
+  input_series:
+  - series: 'cnpg_cluster_status_condition{k8s_cluster_name="a",customresource_group="postgresql.cnpg.io",customresource_kind="Cluster",customresource_version="v1",namespace="team-a",cluster="pg",reason="ClusterIsNotReady",type="Ready",phase="Failing over",instance="10.0.0.1:8080"}'
+    values: '0x30'
+  - series: 'cnpg_cluster_status_condition{k8s_cluster_name="a",customresource_group="postgresql.cnpg.io",customresource_kind="Cluster",customresource_version="v1",namespace="team-a",cluster="pg",reason="ClusterIsNotReady",type="Ready",phase="Failing over",instance="10.0.0.2:8080"}'
+    values: '0x30'
+  alert_rule_test:
+  - eval_time: 20m
+    groupname: platform-alerts.cnpg
+    alertname: CNPGClusterNotReady
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        k8s_cluster_name: a
+        namespace: team-a
+        cluster: pg
+      exp_annotations:
+        summary: 'CloudNativePG Cluster team-a/pg has not been Ready for 15m (phase: Failing over)'
+        description: 'The Cluster object''s Ready condition has been False or Unknown for 15m, through any phase changes; its current phase is "Failing over" on cluster a. The instances can all be up and serving while this holds, so the database may look healthy. First look: `kubectl -n team-a get cluster.postgresql.cnpg.io pg -o yaml` (status.phase, status.phaseReason, status.conditions), then the CloudNativePG operator''s logs for this Cluster.'

@@ -156,6 +156,40 @@ about; empty for the whole-store alert, whose result has no cluster label.
 {{- end -}}
 
 {{/*
+A restore-drill series (truvity/cnpg's `cnpg-restore-drill` exporter) with
+`namespace` set to the SOURCE Cluster's namespace, whatever the scrape's
+honor_labels mode. The exporter writes the source namespace into its own
+`namespace` label. Scraped with honor_labels true (the drill chart's
+PodMonitor asks for it) that label is kept; scraped with honor_labels false
+(observability-emitters forces it agent-wide, `overrideHonorLabels`) the
+target's namespace (the drill chart's own) overwrites it and the source one
+survives as `exported_namespace`. `label_replace` with `(.+)` copies
+`exported_namespace` over `namespace` only where it is non-empty, so both
+modes key the joins and the text on the source Cluster. Takes the series
+selector (or any vector expression) as its argument.
+*/}}
+{{- define "platform-alerts.cnpgDrillSource" -}}
+label_replace({{ . }}, "namespace", "$1", "exported_namespace", "(.+)")
+{{- end -}}
+
+{{/*
+The current `phase` of a CloudNativePG Cluster, for CNPGClusterNotReady's
+text: a vmalert template that queries the Cluster's not-Ready condition
+series when the annotation is rendered. The phase is NOT a label of that
+alert (a label change is a new alert: the old one resolves and the new one
+starts its `for` again), so the text reads it at render time; "unknown" when
+the query returns nothing.
+*/}}
+{{- define "platform-alerts.cnpgCurrentPhase" -}}
+{{- $cl := .Values.clusterLabel -}}
+{{- if $cl -}}
+{{ printf `{{ with query (printf "max by (phase) (cnpg_cluster_status_condition{type=\"Ready\", %s=\"%%s\", namespace=\"%%s\", cluster=\"%%s\"} == 0)" $labels.%s $labels.namespace $labels.cluster) }}{{ . | first | label "phase" }}{{ else }}unknown{{ end }}` $cl $cl }}
+{{- else -}}
+{{ `{{ with query (printf "max by (phase) (cnpg_cluster_status_condition{type=\"Ready\", namespace=\"%s\", cluster=\"%s\"} == 0)" $labels.namespace $labels.cluster) }}{{ . | first | label "phase" }}{{ else }}unknown{{ end }}` }}
+{{- end -}}
+{{- end -}}
+
+{{/*
 The rules of ONE probe group (`groups.probes`, or one entry of
 `groups.probeGroups`): the alert, its deadman and, when `certExpiry` is on,
 the certificate alert. Takes `root` (the chart's `$`), `g` (the group, every

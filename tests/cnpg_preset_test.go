@@ -141,7 +141,9 @@ func cnpgRules(t *testing.T, golden string) map[string]struct{ expr, hold string
 }
 
 func TestCNPGAlertsRenderTheirExpressions(t *testing.T) {
-	const notReady = `max by (k8s_cluster_name, namespace, cluster, phase) (` +
+	// Per Cluster, not per phase (#534): a phase change must not restart
+	// the hold. The phase is in the text, not the identity.
+	const notReady = `max by (k8s_cluster_name, namespace, cluster) (` +
 		` cnpg_cluster_status_condition{type="Ready"} == 0 )`
 	got := cnpgRules(t, "golden/platform-alerts/cnpg-shared-store.yaml")
 	require.Contains(t, got, "CNPGClusterNotReady")
@@ -306,13 +308,21 @@ func TestCNPGBackupAndDisruptionRules(t *testing.T) {
 // next run); a passing one never does; a success older than 35 days is
 // overdue (the 35-day threshold is in the asserted expression).
 func TestCNPGRestoreDrillRules(t *testing.T) {
-	const failed = `cnpg_restore_drill_last_result == 0`
-	const overdue = `( time() - cnpg_restore_drill_last_success_timestamp_seconds > 3024000 )` +
-		` and on (k8s_cluster_name, namespace, cluster) cnpg_restore_drill_last_run_timestamp_seconds`
-	const neverRun = `( cnpg_restore_drill_configured unless on (k8s_cluster_name, namespace, cluster)` +
-		` cnpg_restore_drill_last_run_timestamp_seconds )` +
-		` and on (k8s_cluster_name, namespace, cluster)` +
-		` ( lifetime(cnpg_restore_drill_configured[36d]) > 3024000 )`
+	// The source namespace is exported_namespace where the scrape had
+	// honor_labels false (#535); the age is the source's, over every exporter
+	// pod's series (#529).
+	src := func(sel string) string {
+		return `label_replace(` + sel + `, "namespace", "$1", "exported_namespace", "(.+)")`
+	}
+	const by = `max by (k8s_cluster_name, k8s_namespace_name, namespace, cluster)`
+	const on = `on (k8s_cluster_name, namespace, cluster)`
+	failed := by + ` ( ` + src(`cnpg_restore_drill_last_result`) + ` ) == 0`
+	overdue := `( time() - ` + by + ` ( ` + src(`cnpg_restore_drill_last_success_timestamp_seconds`) + ` ) > 3024000 )` +
+		` and ` + on + ` ` + src(`cnpg_restore_drill_last_run_timestamp_seconds`)
+	neverRun := `( ` + by + ` ( ` + src(`cnpg_restore_drill_configured`) + ` ) unless ` + on +
+		` ` + src(`cnpg_restore_drill_last_run_timestamp_seconds`) + ` )` +
+		` and ` + on +
+		` ( time() - min by (k8s_cluster_name, namespace, cluster) ( ` + src(`tfirst_over_time(cnpg_restore_drill_configured[36d])`) + ` ) > 3024000 )`
 	got := cnpgRules(t, "golden/platform-alerts/cnpg-shared-store.yaml")
 	for name, want := range map[string]struct{ expr, hold string }{
 		"CNPGRestoreDrillFailed":   {failed, "10m"},

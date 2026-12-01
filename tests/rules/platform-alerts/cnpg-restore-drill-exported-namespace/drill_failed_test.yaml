@@ -1,0 +1,115 @@
+# groups.cnpg's restore-drill rules against the series the
+# cnpg-restore-drill exporter (truvity/cnpg 2.44.0) produces. Issue #535:
+# observability-emitters forces honor_labels false (overrideHonorLabels), so
+# the exporter's own `namespace` (the SOURCE Cluster's) is overwritten by the
+# exporter pod's (`drills`) and survives only as exported_namespace; the
+# rules joined and printed on `namespace`, so every alert named drills/pg
+# and two same-named Clusters (team-a/pg, team-b/pg, drilled from one
+# release) shared one join key. The rules now read the source namespace from
+# exported_namespace when present, so both scrape modes give the same alert:
+# `namespace` is the source's, and `k8s_namespace_name` (the exporter's,
+# stamped from the target) is the routing label.
+rule_files:
+- rules.yaml
+evaluation_interval: 1m
+tests:
+- name: '#535: a failed drill of team-a/pg names team-a/pg (honor_labels false)'
+  interval: 1m
+  input_series:
+  - series: 'cnpg_restore_drill_last_result{k8s_cluster_name="a",k8s_namespace_name="drills",namespace="drills",exported_namespace="team-a",cluster="pg",job="drills/cnpg-restore-drill-exporter",container="exporter",pod="drill-exporter-784c695f74-jf2qd",instance="10.244.0.40:8080"}'
+    values: '0x30'
+  - series: 'cnpg_restore_drill_last_result{k8s_cluster_name="a",k8s_namespace_name="drills",namespace="drills",exported_namespace="team-b",cluster="pg",job="drills/cnpg-restore-drill-exporter",container="exporter",pod="drill-exporter-784c695f74-jf2qd",instance="10.244.0.40:8080"}'
+    values: '1x30'
+  alert_rule_test:
+  - eval_time: 20m
+    groupname: platform-alerts.cnpg
+    alertname: CNPGRestoreDrillFailed
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        k8s_cluster_name: a
+        k8s_namespace_name: drills
+        namespace: team-a
+        cluster: pg
+      exp_annotations:
+        summary: 'The last restore drill of CloudNativePG Cluster team-a/pg failed'
+        runbook_url: https://github.com/truvity/cnpg/blob/master/docs/runbooks.md#cnpgrestoredrillfailed
+        description: 'The monthly restore drill of the Cluster on cluster a failed, so its backup archive is not proven restorable until a drill passes. The running database is not affected. First look (in the drill''s namespace, drills; the drill is named pg-restore unless it sets its own drillName): `kubectl -n drills get configmap pg-restore-result -o jsonpath=''{.data.last_failure}''` names the step that failed; then the logs of the last Job (`kubectl -n drills get cronjob,job` for `pg-restore`, then `kubectl logs job/<job>`).'
+- name: 'a failed drill of team-b/pg names team-b/pg, team-a passed'
+  interval: 1m
+  input_series:
+  - series: 'cnpg_restore_drill_last_result{k8s_cluster_name="a",k8s_namespace_name="drills",namespace="drills",exported_namespace="team-a",cluster="pg",job="drills/cnpg-restore-drill-exporter",container="exporter",pod="drill-exporter-784c695f74-jf2qd",instance="10.244.0.40:8080"}'
+    values: '1x30'
+  - series: 'cnpg_restore_drill_last_result{k8s_cluster_name="a",k8s_namespace_name="drills",namespace="drills",exported_namespace="team-b",cluster="pg",job="drills/cnpg-restore-drill-exporter",container="exporter",pod="drill-exporter-784c695f74-jf2qd",instance="10.244.0.40:8080"}'
+    values: '0x30'
+  alert_rule_test:
+  - eval_time: 20m
+    groupname: platform-alerts.cnpg
+    alertname: CNPGRestoreDrillFailed
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        k8s_cluster_name: a
+        k8s_namespace_name: drills
+        namespace: team-b
+        cluster: pg
+      exp_annotations:
+        summary: 'The last restore drill of CloudNativePG Cluster team-b/pg failed'
+        runbook_url: https://github.com/truvity/cnpg/blob/master/docs/runbooks.md#cnpgrestoredrillfailed
+        description: 'The monthly restore drill of the Cluster on cluster a failed, so its backup archive is not proven restorable until a drill passes. The running database is not affected. First look (in the drill''s namespace, drills; the drill is named pg-restore unless it sets its own drillName): `kubectl -n drills get configmap pg-restore-result -o jsonpath=''{.data.last_failure}''` names the step that failed; then the logs of the last Job (`kubectl -n drills get cronjob,job` for `pg-restore`, then `kubectl logs job/<job>`).'
+- name: 'the same under honor_labels true'
+  interval: 1m
+  input_series:
+  - series: 'cnpg_restore_drill_last_result{k8s_cluster_name="a",k8s_namespace_name="drills",namespace="team-a",cluster="pg",job="drills/cnpg-restore-drill-exporter",container="exporter",pod="drill-exporter-784c695f74-jf2qd",instance="10.244.0.40:8080"}'
+    values: '0x30'
+  - series: 'cnpg_restore_drill_last_result{k8s_cluster_name="a",k8s_namespace_name="drills",namespace="team-b",cluster="pg",job="drills/cnpg-restore-drill-exporter",container="exporter",pod="drill-exporter-784c695f74-jf2qd",instance="10.244.0.40:8080"}'
+    values: '1x30'
+  alert_rule_test:
+  - eval_time: 20m
+    groupname: platform-alerts.cnpg
+    alertname: CNPGRestoreDrillFailed
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        k8s_cluster_name: a
+        k8s_namespace_name: drills
+        namespace: team-a
+        cluster: pg
+      exp_annotations:
+        summary: 'The last restore drill of CloudNativePG Cluster team-a/pg failed'
+        runbook_url: https://github.com/truvity/cnpg/blob/master/docs/runbooks.md#cnpgrestoredrillfailed
+        description: 'The monthly restore drill of the Cluster on cluster a failed, so its backup archive is not proven restorable until a drill passes. The running database is not affected. First look (in the drill''s namespace, drills; the drill is named pg-restore unless it sets its own drillName): `kubectl -n drills get configmap pg-restore-result -o jsonpath=''{.data.last_failure}''` names the step that failed; then the logs of the last Job (`kubectl -n drills get cronjob,job` for `pg-restore`, then `kubectl logs job/<job>`).'
+- name: 'both passed: nothing'
+  interval: 1m
+  input_series:
+  - series: 'cnpg_restore_drill_last_result{k8s_cluster_name="a",k8s_namespace_name="drills",namespace="drills",exported_namespace="team-a",cluster="pg",job="drills/cnpg-restore-drill-exporter",container="exporter",pod="drill-exporter-784c695f74-jf2qd",instance="10.244.0.40:8080"}'
+    values: '1x30'
+  - series: 'cnpg_restore_drill_last_result{k8s_cluster_name="a",k8s_namespace_name="drills",namespace="drills",exported_namespace="team-b",cluster="pg",job="drills/cnpg-restore-drill-exporter",container="exporter",pod="drill-exporter-784c695f74-jf2qd",instance="10.244.0.40:8080"}'
+    values: '1x30'
+  alert_rule_test:
+  - eval_time: 20m
+    groupname: platform-alerts.cnpg
+    alertname: CNPGRestoreDrillFailed
+    exp_alerts: []
+- name: 'two exporter pods during a rollout: one alert'
+  interval: 1m
+  input_series:
+  - series: 'cnpg_restore_drill_last_result{k8s_cluster_name="a",k8s_namespace_name="drills",namespace="drills",exported_namespace="team-a",cluster="pg",job="drills/cnpg-restore-drill-exporter",container="exporter",pod="drill-exporter-f685d4f74-7tmd2",instance="10.244.0.20:8080"}'
+    values: '0x30'
+  - series: 'cnpg_restore_drill_last_result{k8s_cluster_name="a",k8s_namespace_name="drills",namespace="drills",exported_namespace="team-a",cluster="pg",job="drills/cnpg-restore-drill-exporter",container="exporter",pod="drill-exporter-69b9d65cdb-v95zq",instance="10.244.0.27:8080"}'
+    values: '0x30'
+  alert_rule_test:
+  - eval_time: 20m
+    groupname: platform-alerts.cnpg
+    alertname: CNPGRestoreDrillFailed
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        k8s_cluster_name: a
+        k8s_namespace_name: drills
+        namespace: team-a
+        cluster: pg
+      exp_annotations:
+        summary: 'The last restore drill of CloudNativePG Cluster team-a/pg failed'
+        runbook_url: https://github.com/truvity/cnpg/blob/master/docs/runbooks.md#cnpgrestoredrillfailed
+        description: 'The monthly restore drill of the Cluster on cluster a failed, so its backup archive is not proven restorable until a drill passes. The running database is not affected. First look (in the drill''s namespace, drills; the drill is named pg-restore unless it sets its own drillName): `kubectl -n drills get configmap pg-restore-result -o jsonpath=''{.data.last_failure}''` names the step that failed; then the logs of the last Job (`kubectl -n drills get cronjob,job` for `pg-restore`, then `kubectl logs job/<job>`).'

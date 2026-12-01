@@ -1,0 +1,112 @@
+# CNPGRestoreDrillNeverRun against the series cnpg-restore-drill's exporter
+# (truvity/cnpg 2.44.0, `cnpgctl drill-metrics`, a one-replica Deployment)
+# produces when scraped the way observability-emitters scrapes it
+# (honor_labels false: the source namespace is exported_namespace). The
+# scrape adds the exporter pod's `pod` and `instance`, so each new exporter
+# pod (a chart upgrade, a node drain, a spot reclaim) starts a new series.
+# Issue #529: the rule aged the SERIES (`lifetime()`), i.e. the current pod,
+# so a source whose exporter pod was replaced more often than every 35 days
+# never fired. It now ages the SOURCE over every pod's series; the alert is
+# one per source and carries no scrape-target labels.
+rule_files:
+- rules.yaml
+evaluation_interval: 1h
+tests:
+- name: 'control: one exporter pod for 38 days, no drill result -> fires'
+  interval: 1h
+  input_series:
+  - series: 'cnpg_restore_drill_configured{k8s_cluster_name="a",k8s_namespace_name="drills",namespace="drills",exported_namespace="team-a",cluster="pg",job="drills/cnpg-restore-drill-exporter",container="exporter",pod="drill-exporter-69b9d65cdb-v95zq",instance="10.244.0.27:8080"}'
+    values: '1x960'
+  alert_rule_test:
+  - eval_time: 38d
+    groupname: platform-alerts.cnpg
+    alertname: CNPGRestoreDrillNeverRun
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        k8s_cluster_name: a
+        k8s_namespace_name: drills
+        namespace: team-a
+        cluster: pg
+      exp_annotations:
+        summary: 'CloudNativePG Cluster team-a/pg has a restore drill configured that has never run'
+        runbook_url: https://github.com/truvity/cnpg/blob/master/docs/runbooks.md#cnpgrestoredrilloverdue
+        description: 'The restore drill exporter on cluster a has listed this Cluster for 35 days and no drill has recorded a result: its backups have never been proven restorable. First look (in the drill''s namespace, drills; the drill is named pg-restore unless it sets its own drillName): `kubectl -n drills get cronjob pg-restore` (suspended? never scheduled?) and its Jobs; run one by hand (`kubectl -n drills create job --from=cronjob/pg-restore pg-restore-manual`).'
+- name: '#529: the exporter pod is replaced every 10 days, no drill result for 38 days -> fires'
+  interval: 1h
+  input_series:
+  - series: 'cnpg_restore_drill_configured{k8s_cluster_name="a",k8s_namespace_name="drills",namespace="drills",exported_namespace="team-a",cluster="pg",job="drills/cnpg-restore-drill-exporter",container="exporter",pod="drill-exporter-f685d4f74-7tmd2",instance="10.244.0.20:8080"}'
+    values: '1x239'
+  - series: 'cnpg_restore_drill_configured{k8s_cluster_name="a",k8s_namespace_name="drills",namespace="drills",exported_namespace="team-a",cluster="pg",job="drills/cnpg-restore-drill-exporter",container="exporter",pod="drill-exporter-69b9d65cdb-v95zq",instance="10.244.0.27:8080"}'
+    values: '_x239 1x239'
+  - series: 'cnpg_restore_drill_configured{k8s_cluster_name="a",k8s_namespace_name="drills",namespace="drills",exported_namespace="team-a",cluster="pg",job="drills/cnpg-restore-drill-exporter",container="exporter",pod="drill-exporter-f45b77c88-8jfhb",instance="10.244.0.28:8080"}'
+    values: '_x479 1x480'
+  alert_rule_test:
+  - eval_time: 34d
+    groupname: platform-alerts.cnpg
+    alertname: CNPGRestoreDrillNeverRun
+    exp_alerts: []
+  - eval_time: 38d
+    groupname: platform-alerts.cnpg
+    alertname: CNPGRestoreDrillNeverRun
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        k8s_cluster_name: a
+        k8s_namespace_name: drills
+        namespace: team-a
+        cluster: pg
+      exp_annotations:
+        summary: 'CloudNativePG Cluster team-a/pg has a restore drill configured that has never run'
+        runbook_url: https://github.com/truvity/cnpg/blob/master/docs/runbooks.md#cnpgrestoredrilloverdue
+        description: 'The restore drill exporter on cluster a has listed this Cluster for 35 days and no drill has recorded a result: its backups have never been proven restorable. First look (in the drill''s namespace, drills; the drill is named pg-restore unless it sets its own drillName): `kubectl -n drills get cronjob pg-restore` (suspended? never scheduled?) and its Jobs; run one by hand (`kubectl -n drills create job --from=cronjob/pg-restore pg-restore-manual`).'
+- name: 'a source listed for 18 days (across two exporter pods) does not fire'
+  interval: 1h
+  input_series:
+  - series: 'cnpg_restore_drill_configured{k8s_cluster_name="a",k8s_namespace_name="drills",namespace="drills",exported_namespace="team-a",cluster="pg",job="drills/cnpg-restore-drill-exporter",container="exporter",pod="drill-exporter-f685d4f74-7tmd2",instance="10.244.0.20:8080"}'
+    values: '_x480 1x239'
+  - series: 'cnpg_restore_drill_configured{k8s_cluster_name="a",k8s_namespace_name="drills",namespace="drills",exported_namespace="team-a",cluster="pg",job="drills/cnpg-restore-drill-exporter",container="exporter",pod="drill-exporter-69b9d65cdb-v95zq",instance="10.244.0.27:8080"}'
+    values: '_x719 1x240'
+  alert_rule_test:
+  - eval_time: 38d
+    groupname: platform-alerts.cnpg
+    alertname: CNPGRestoreDrillNeverRun
+    exp_alerts: []
+- name: 'a source with a drill result does not fire this rule'
+  interval: 1h
+  input_series:
+  - series: 'cnpg_restore_drill_configured{k8s_cluster_name="a",k8s_namespace_name="drills",namespace="drills",exported_namespace="team-a",cluster="pg",job="drills/cnpg-restore-drill-exporter",container="exporter",pod="drill-exporter-f685d4f74-7tmd2",instance="10.244.0.20:8080"}'
+    values: '1x479'
+  - series: 'cnpg_restore_drill_configured{k8s_cluster_name="a",k8s_namespace_name="drills",namespace="drills",exported_namespace="team-a",cluster="pg",job="drills/cnpg-restore-drill-exporter",container="exporter",pod="drill-exporter-69b9d65cdb-v95zq",instance="10.244.0.27:8080"}'
+    values: '_x479 1x480'
+  - series: 'cnpg_restore_drill_last_run_timestamp_seconds{k8s_cluster_name="a",k8s_namespace_name="drills",namespace="drills",exported_namespace="team-a",cluster="pg",job="drills/cnpg-restore-drill-exporter",container="exporter",pod="drill-exporter-f685d4f74-7tmd2",instance="10.244.0.20:8080"}'
+    values: '_x200 946684800x279'
+  - series: 'cnpg_restore_drill_last_run_timestamp_seconds{k8s_cluster_name="a",k8s_namespace_name="drills",namespace="drills",exported_namespace="team-a",cluster="pg",job="drills/cnpg-restore-drill-exporter",container="exporter",pod="drill-exporter-69b9d65cdb-v95zq",instance="10.244.0.27:8080"}'
+    values: '_x479 946684800x480'
+  alert_rule_test:
+  - eval_time: 38d
+    groupname: platform-alerts.cnpg
+    alertname: CNPGRestoreDrillNeverRun
+    exp_alerts: []
+- name: 'two exporter pods overlapping during a rollout: one alert'
+  interval: 1h
+  input_series:
+  - series: 'cnpg_restore_drill_configured{k8s_cluster_name="a",k8s_namespace_name="drills",namespace="drills",exported_namespace="team-a",cluster="pg",job="drills/cnpg-restore-drill-exporter",container="exporter",pod="drill-exporter-f685d4f74-7tmd2",instance="10.244.0.20:8080"}'
+    values: '1x913'
+  - series: 'cnpg_restore_drill_configured{k8s_cluster_name="a",k8s_namespace_name="drills",namespace="drills",exported_namespace="team-a",cluster="pg",job="drills/cnpg-restore-drill-exporter",container="exporter",pod="drill-exporter-69b9d65cdb-v95zq",instance="10.244.0.27:8080"}'
+    values: '_x900 1x60'
+  alert_rule_test:
+  - eval_time: 38d
+    groupname: platform-alerts.cnpg
+    alertname: CNPGRestoreDrillNeverRun
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        k8s_cluster_name: a
+        k8s_namespace_name: drills
+        namespace: team-a
+        cluster: pg
+      exp_annotations:
+        summary: 'CloudNativePG Cluster team-a/pg has a restore drill configured that has never run'
+        runbook_url: https://github.com/truvity/cnpg/blob/master/docs/runbooks.md#cnpgrestoredrilloverdue
+        description: 'The restore drill exporter on cluster a has listed this Cluster for 35 days and no drill has recorded a result: its backups have never been proven restorable. First look (in the drill''s namespace, drills; the drill is named pg-restore unless it sets its own drillName): `kubectl -n drills get cronjob pg-restore` (suspended? never scheduled?) and its Jobs; run one by hand (`kubectl -n drills create job --from=cronjob/pg-restore pg-restore-manual`).'

@@ -1,0 +1,67 @@
+# groups.cnpg's restore-drill rules against the series the
+# cnpg-restore-drill exporter (truvity/cnpg 2.44.0) produces. Issue #535:
+# observability-emitters forces honor_labels false (overrideHonorLabels), so
+# the exporter's own `namespace` (the SOURCE Cluster's) is overwritten by the
+# exporter pod's (`drills`) and survives only as exported_namespace; the
+# rules joined and printed on `namespace`, so every alert named drills/pg
+# and two same-named Clusters (team-a/pg, team-b/pg, drilled from one
+# release) shared one join key. The rules now read the source namespace from
+# exported_namespace when present, so both scrape modes give the same alert:
+# `namespace` is the source's, and `k8s_namespace_name` (the exporter's,
+# stamped from the target) is the routing label.
+rule_files:
+- rules.yaml
+evaluation_interval: 1m
+tests:
+- name: 'team-a/pg last succeeded 40 days ago, team-b/pg yesterday (honor_labels false): team-a only'
+  interval: 1m
+  input_series:
+  - series: 'cnpg_restore_drill_last_success_timestamp_seconds{k8s_cluster_name="a",k8s_namespace_name="drills",namespace="drills",exported_namespace="team-a",cluster="pg",job="drills/cnpg-restore-drill-exporter",container="exporter",pod="drill-exporter-784c695f74-jf2qd",instance="10.244.0.40:8080"}'
+    values: '943228800x90'
+  - series: 'cnpg_restore_drill_last_run_timestamp_seconds{k8s_cluster_name="a",k8s_namespace_name="drills",namespace="drills",exported_namespace="team-a",cluster="pg",job="drills/cnpg-restore-drill-exporter",container="exporter",pod="drill-exporter-784c695f74-jf2qd",instance="10.244.0.40:8080"}'
+    values: '943228800x90'
+  - series: 'cnpg_restore_drill_last_success_timestamp_seconds{k8s_cluster_name="a",k8s_namespace_name="drills",namespace="drills",exported_namespace="team-b",cluster="pg",job="drills/cnpg-restore-drill-exporter",container="exporter",pod="drill-exporter-784c695f74-jf2qd",instance="10.244.0.40:8080"}'
+    values: '946598400x90'
+  - series: 'cnpg_restore_drill_last_run_timestamp_seconds{k8s_cluster_name="a",k8s_namespace_name="drills",namespace="drills",exported_namespace="team-b",cluster="pg",job="drills/cnpg-restore-drill-exporter",container="exporter",pod="drill-exporter-784c695f74-jf2qd",instance="10.244.0.40:8080"}'
+    values: '946598400x90'
+  alert_rule_test:
+  - eval_time: 70m
+    groupname: platform-alerts.cnpg
+    alertname: CNPGRestoreDrillOverdue
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        k8s_cluster_name: a
+        k8s_namespace_name: drills
+        namespace: team-a
+        cluster: pg
+      exp_annotations:
+        summary: 'No restore drill of CloudNativePG Cluster team-a/pg has succeeded in 35 days'
+        runbook_url: https://github.com/truvity/cnpg/blob/master/docs/runbooks.md#cnpgrestoredrilloverdue
+        description: 'The Cluster''s last successful restore drill on cluster a is 40d 1h 10m 0s old (a drill that never succeeded counts from the epoch). Either drills do not run or they fail. First look (in the drill''s namespace, drills; the drill is named pg-restore unless it sets its own drillName): `kubectl -n drills get cronjob pg-restore` (SUSPEND? LAST SCHEDULE?), its Jobs (an image pull or scheduling failure leaves no result), and the `pg-restore-result` ConfigMap. If drills run and fail, CNPGRestoreDrillFailed is firing too; start there. Then run one by hand (`kubectl -n drills create job --from=cronjob/pg-restore pg-restore-manual`).'
+- name: 'the same under honor_labels true'
+  interval: 1m
+  input_series:
+  - series: 'cnpg_restore_drill_last_success_timestamp_seconds{k8s_cluster_name="a",k8s_namespace_name="drills",namespace="team-a",cluster="pg",job="drills/cnpg-restore-drill-exporter",container="exporter",pod="drill-exporter-784c695f74-jf2qd",instance="10.244.0.40:8080"}'
+    values: '943228800x90'
+  - series: 'cnpg_restore_drill_last_run_timestamp_seconds{k8s_cluster_name="a",k8s_namespace_name="drills",namespace="team-a",cluster="pg",job="drills/cnpg-restore-drill-exporter",container="exporter",pod="drill-exporter-784c695f74-jf2qd",instance="10.244.0.40:8080"}'
+    values: '943228800x90'
+  - series: 'cnpg_restore_drill_last_success_timestamp_seconds{k8s_cluster_name="a",k8s_namespace_name="drills",namespace="team-b",cluster="pg",job="drills/cnpg-restore-drill-exporter",container="exporter",pod="drill-exporter-784c695f74-jf2qd",instance="10.244.0.40:8080"}'
+    values: '946598400x90'
+  - series: 'cnpg_restore_drill_last_run_timestamp_seconds{k8s_cluster_name="a",k8s_namespace_name="drills",namespace="team-b",cluster="pg",job="drills/cnpg-restore-drill-exporter",container="exporter",pod="drill-exporter-784c695f74-jf2qd",instance="10.244.0.40:8080"}'
+    values: '946598400x90'
+  alert_rule_test:
+  - eval_time: 70m
+    groupname: platform-alerts.cnpg
+    alertname: CNPGRestoreDrillOverdue
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        k8s_cluster_name: a
+        k8s_namespace_name: drills
+        namespace: team-a
+        cluster: pg
+      exp_annotations:
+        summary: 'No restore drill of CloudNativePG Cluster team-a/pg has succeeded in 35 days'
+        runbook_url: https://github.com/truvity/cnpg/blob/master/docs/runbooks.md#cnpgrestoredrilloverdue
+        description: 'The Cluster''s last successful restore drill on cluster a is 40d 1h 10m 0s old (a drill that never succeeded counts from the epoch). Either drills do not run or they fail. First look (in the drill''s namespace, drills; the drill is named pg-restore unless it sets its own drillName): `kubectl -n drills get cronjob pg-restore` (SUSPEND? LAST SCHEDULE?), its Jobs (an image pull or scheduling failure leaves no result), and the `pg-restore-result` ConfigMap. If drills run and fail, CNPGRestoreDrillFailed is firing too; start there. Then run one by hand (`kubectl -n drills create job --from=cronjob/pg-restore pg-restore-manual`).'
