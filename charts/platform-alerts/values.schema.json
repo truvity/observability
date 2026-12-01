@@ -162,6 +162,12 @@
             "minLength": 1,
             "description": "Label matchers, without braces, that pick THIS store's own series of `rowsMetric` (for example `job=\"vmsingle-metrics\"`). Required for a store the write-path deadman watches; at least one matcher must narrow (an equality with a value, or a regular expression other than .* / .+) on a label other than __name__ and the cluster label."
           },
+          "by": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": { "type": "string", "pattern": "^[a-zA-Z_][a-zA-Z0-9_]*$" },
+            "description": "Labels, besides the cluster label, that tell apart several processes of this store matched by the one `selector` in one cluster (the two halves of an `ha` pair: `observability_replica`). The write-path deadman sums and guards per these labels too, so one process that stopped is not hidden by another still writing. Series without the label group as one, so it is harmless on a single install. Default: none."
+          },
           "writePath": {
             "type": "boolean",
             "description": "false: the write-path deadman does not watch this store (one that can legitimately receive no rows, such as a quiet trace or log store). Default: watched."

@@ -85,6 +85,11 @@ fixes:
     reason: "default of notifications.inhibit.namespaceWide.enabled (false)"
   - key: "values:notifications.inhibit.namespaceWide.equal"
     reason: "default of notifications.inhibit.namespaceWide.equal"
+  - key: "schema:selfAlerts.writer.queueDroppedMetric"
+    reason: "bug fix (#525): a writer's capped on-disk queue deletes its oldest data once full, WriterBufferGrowing resolves at the cap and WriterDroppingPackets counts only rejections, so nothing paged while data was lost. Empty default renders nothing."
+  - key: "values:selfAlerts.writer.queueDroppedMetric"
+    reason: "default of selfAlerts.writer.queueDroppedMetric (empty: no rule)"
+
 keys:
   - "schema:alertmanager"
   - "schema:alertmanager.affinity"

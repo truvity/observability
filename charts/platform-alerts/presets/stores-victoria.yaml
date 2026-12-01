@@ -15,12 +15,22 @@
 # itself stopped writing. Check the jobs against your own scrape before relying
 # on them: a selector that matches nothing is a deadman that fires, never one
 # that is silent, so a wrong job here shows at once.
+#
+# `by: [observability_replica]` keeps the two halves of an `ha` pair apart
+# (docs/high-availability.md): a pair is two releases in ONE namespace of ONE
+# cluster, so the selectors above match both halves' stores and only the
+# `observability_replica` label their own scrape carries tells them apart.
+# Grouped by it, a half whose store stopped writing, or whose series went
+# away, fires naming that half while the other half keeps writing. A single
+# install has no such label and renders the same alerts as without it.
 stores:
   - name: metrics
     rowsMetric: vm_rows_inserted_total
     selector: 'job=~"vmsingle-.+"'
+    by: [observability_replica]
     freeSpaceMetric: vm_free_disk_space_bytes
     freeSpaceLimitMetric: vm_free_disk_space_limit_bytes
   - name: logs
     rowsMetric: vl_rows_ingested_total
     selector: 'job=~"(.+-)?victoria-logs-single-server"'
+    by: [observability_replica]

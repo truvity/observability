@@ -1462,6 +1462,9 @@
             "droppedPacketsMetric": {
               "type": "string"
             },
+            "queueDroppedMetric": {
+              "type": "string"
+            },
             "severity": {
               "$ref": "#/definitions/selfAlertSeverity"
             }

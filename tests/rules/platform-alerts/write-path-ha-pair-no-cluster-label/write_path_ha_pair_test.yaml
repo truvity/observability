@@ -1,0 +1,68 @@
+# WritePathDead for an `ha` pair (#526) with clusterLabel: "".
+rule_files: [rules.yaml]
+evaluation_interval: 1m
+tests:
+  - name: 'the replica log store stops while the primary ingests: it pages, naming the replica (#526)'
+    interval: 1m
+    input_series:
+      - series: 'vl_rows_ingested_total{job="observability-victoria-logs-single-server", observability_replica="a"}'
+        values: '0+300x40'
+      - series: 'vl_rows_ingested_total{job="replica-victoria-logs-single-server", observability_replica="b"}'
+        values: '0+300x5 1500x35'
+    alert_rule_test:
+      - eval_time: 30m
+        groupname: platform-alerts.write-path
+        alertname: WritePathDead
+        exp_alerts:
+          - exp_labels: &b
+              severity: critical
+              store: logs
+              observability_replica: b
+            exp_annotations: &bAnn
+              summary: No rows written to the logs store for 10m
+              description: 'vl_rows_ingested_total{job=~"(.+-)?victoria-logs-single-server"} has not advanced in 10m (observability_replica b). The store may be read-only, out of disk, or gone; reads can keep working throughout, so nothing else will report this.'
+
+  - name: 'the replica log store is gone while the primary remains: it pages, naming the replica (#526)'
+    interval: 1m
+    input_series:
+      - series: 'vl_rows_ingested_total{job="observability-victoria-logs-single-server", observability_replica="a"}'
+        values: '0+300x40'
+      - series: 'vl_rows_ingested_total{job="replica-victoria-logs-single-server", observability_replica="b"}'
+        values: '0+300x5 stale'
+    alert_rule_test:
+      - eval_time: 30m
+        groupname: platform-alerts.write-path
+        alertname: WritePathDead
+        exp_alerts:
+          - exp_labels: *b
+            exp_annotations: *bAnn
+
+  - name: 'both halves healthy: quiet (#526)'
+    interval: 1m
+    input_series:
+      - series: 'vl_rows_ingested_total{job="observability-victoria-logs-single-server", observability_replica="a"}'
+        values: '0+300x40'
+      - series: 'vl_rows_ingested_total{job="replica-victoria-logs-single-server", observability_replica="b"}'
+        values: '0+300x40'
+    alert_rule_test:
+      - eval_time: 30m
+        groupname: platform-alerts.write-path
+        alertname: WritePathDead
+        exp_alerts: []
+
+  - name: 'nothing ever reported: it pages once (#526)'
+    interval: 1m
+    input_series:
+      - series: 'unrelated_series'
+        values: '1x40'
+    alert_rule_test:
+      - eval_time: 30m
+        groupname: platform-alerts.write-path
+        alertname: WritePathDead
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              store: logs
+            exp_annotations:
+              summary: No rows written to the logs store for 10m
+              description: 'vl_rows_ingested_total{job=~"(.+-)?victoria-logs-single-server"} has not advanced in 10m. The store may be read-only, out of disk, or gone; reads can keep working throughout, so nothing else will report this.'

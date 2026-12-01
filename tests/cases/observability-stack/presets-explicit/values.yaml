@@ -63,6 +63,7 @@ selfAlerts:
     droppedPacketsMetric: vmagent_remotewrite_packets_dropped_total
     bufferMetricsExtra: [vlagent_remotewrite_pending_data_bytes]
     droppedPacketsMetricsExtra: [vlagent_remotewrite_packets_dropped_total]
+    queueDroppedMetric: vm_persistentqueue_bytes_dropped_total
   gateway:
     queueSizeMetric: otelcol_exporter_queue_size
     queueCapacityMetric: otelcol_exporter_queue_capacity

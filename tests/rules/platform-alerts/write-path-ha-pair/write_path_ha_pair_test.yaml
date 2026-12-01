@@ -1,0 +1,222 @@
+# WritePathDead for the stores of an `ha` pair (#526). Both halves are
+# releases in one namespace of one cluster (docs/high-availability.md),
+# scraped by the same agent; the series are the label sets that scrape
+# stores (job = the Service name, `observability_replica` from the scrape
+# object's relabeling, `type` from the store itself). The preset groups
+# each store by `observability_replica`, so each half is its own alert.
+rule_files: [rules.yaml]
+evaluation_interval: 1m
+tests:
+  - name: 'the replica log store stops ingesting (read-only, disk full) while the primary keeps ingesting: it pages, naming the replica (#526)'
+    interval: 1m
+    input_series:
+      - series: 'vm_rows_inserted_total{k8s_cluster_name="example", job="vmsingle-observability-victoria-metrics-k8s-stack", instance="vmsingle-observability-victoria-metrics-k8s-stack:8428", observability_replica="a", type="promremotewrite"}'
+        values: '0+5000x40'
+      - series: 'vm_rows_inserted_total{k8s_cluster_name="example", job="vmsingle-replica-victoria-metrics-k8s-stack", instance="vmsingle-replica-victoria-metrics-k8s-stack:8428", observability_replica="b", type="promremotewrite"}'
+        values: '0+5000x40'
+      - series: 'vl_rows_ingested_total{k8s_cluster_name="example", job="observability-victoria-logs-single-server", instance="observability-victoria-logs-single-server:9428", observability_replica="a", type="jsonline"}'
+        values: '0+300x40'
+      - series: 'vl_rows_ingested_total{k8s_cluster_name="example", job="replica-victoria-logs-single-server", instance="replica-victoria-logs-single-server:9428", observability_replica="b", type="jsonline"}'
+        values: '0+300x5 1500x35'
+    alert_rule_test:
+      - eval_time: 30m
+        groupname: platform-alerts.write-path
+        alertname: WritePathDead
+        exp_alerts:
+          - exp_labels: &logsB
+              severity: critical
+              store: logs
+              k8s_cluster_name: example
+              observability_replica: b
+            exp_annotations: &logsBAnn
+              summary: No rows written to the logs store for 10m
+              description: 'vl_rows_ingested_total{job=~"(.+-)?victoria-logs-single-server"} has not advanced in 10m on cluster example (observability_replica b). The store may be read-only, out of disk, or gone; reads can keep working throughout, so nothing else will report this.'
+
+  - name: 'the replica log store is gone (its series end) while the primary keeps ingesting: it pages, naming the replica (#526)'
+    interval: 1m
+    input_series:
+      - series: 'vm_rows_inserted_total{k8s_cluster_name="example", job="vmsingle-observability-victoria-metrics-k8s-stack", instance="vmsingle-observability-victoria-metrics-k8s-stack:8428", observability_replica="a", type="promremotewrite"}'
+        values: '0+5000x40'
+      - series: 'vm_rows_inserted_total{k8s_cluster_name="example", job="vmsingle-replica-victoria-metrics-k8s-stack", instance="vmsingle-replica-victoria-metrics-k8s-stack:8428", observability_replica="b", type="promremotewrite"}'
+        values: '0+5000x40'
+      - series: 'vl_rows_ingested_total{k8s_cluster_name="example", job="observability-victoria-logs-single-server", instance="observability-victoria-logs-single-server:9428", observability_replica="a", type="jsonline"}'
+        values: '0+300x40'
+      - series: 'vl_rows_ingested_total{k8s_cluster_name="example", job="replica-victoria-logs-single-server", instance="replica-victoria-logs-single-server:9428", observability_replica="b", type="jsonline"}'
+        values: '0+300x5 stale'
+    alert_rule_test:
+      - eval_time: 30m
+        groupname: platform-alerts.write-path
+        alertname: WritePathDead
+        exp_alerts:
+          - exp_labels: *logsB
+            exp_annotations: *logsBAnn
+
+  - name: 'the primary log store stops while the replica keeps ingesting: it pages, naming the primary (#526)'
+    interval: 1m
+    input_series:
+      - series: 'vm_rows_inserted_total{k8s_cluster_name="example", job="vmsingle-observability-victoria-metrics-k8s-stack", instance="vmsingle-observability-victoria-metrics-k8s-stack:8428", observability_replica="a", type="promremotewrite"}'
+        values: '0+5000x40'
+      - series: 'vm_rows_inserted_total{k8s_cluster_name="example", job="vmsingle-replica-victoria-metrics-k8s-stack", instance="vmsingle-replica-victoria-metrics-k8s-stack:8428", observability_replica="b", type="promremotewrite"}'
+        values: '0+5000x40'
+      - series: 'vl_rows_ingested_total{k8s_cluster_name="example", job="observability-victoria-logs-single-server", instance="observability-victoria-logs-single-server:9428", observability_replica="a", type="jsonline"}'
+        values: '0+300x5 1500x35'
+      - series: 'vl_rows_ingested_total{k8s_cluster_name="example", job="replica-victoria-logs-single-server", instance="replica-victoria-logs-single-server:9428", observability_replica="b", type="jsonline"}'
+        values: '0+300x40'
+    alert_rule_test:
+      - eval_time: 30m
+        groupname: platform-alerts.write-path
+        alertname: WritePathDead
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              store: logs
+              k8s_cluster_name: example
+              observability_replica: a
+            exp_annotations:
+              summary: No rows written to the logs store for 10m
+              description: 'vl_rows_ingested_total{job=~"(.+-)?victoria-logs-single-server"} has not advanced in 10m on cluster example (observability_replica a). The store may be read-only, out of disk, or gone; reads can keep working throughout, so nothing else will report this.'
+
+  - name: 'the replica metrics store stops ingesting while the primary keeps ingesting: it pages, naming the replica (#526)'
+    interval: 1m
+    input_series:
+      - series: 'vm_rows_inserted_total{k8s_cluster_name="example", job="vmsingle-observability-victoria-metrics-k8s-stack", instance="vmsingle-observability-victoria-metrics-k8s-stack:8428", observability_replica="a", type="promremotewrite"}'
+        values: '0+5000x40'
+      - series: 'vm_rows_inserted_total{k8s_cluster_name="example", job="vmsingle-replica-victoria-metrics-k8s-stack", instance="vmsingle-replica-victoria-metrics-k8s-stack:8428", observability_replica="b", type="promremotewrite"}'
+        values: '0+5000x5 25000x35'
+      - series: 'vl_rows_ingested_total{k8s_cluster_name="example", job="observability-victoria-logs-single-server", instance="observability-victoria-logs-single-server:9428", observability_replica="a", type="jsonline"}'
+        values: '0+300x40'
+      - series: 'vl_rows_ingested_total{k8s_cluster_name="example", job="replica-victoria-logs-single-server", instance="replica-victoria-logs-single-server:9428", observability_replica="b", type="jsonline"}'
+        values: '0+300x40'
+    alert_rule_test:
+      - eval_time: 30m
+        groupname: platform-alerts.write-path
+        alertname: WritePathDead
+        exp_alerts:
+          - exp_labels: &metricsB
+              severity: critical
+              store: metrics
+              k8s_cluster_name: example
+              observability_replica: b
+            exp_annotations: &metricsBAnn
+              summary: No rows written to the metrics store for 10m
+              description: 'vm_rows_inserted_total{job=~"vmsingle-.+"} has not advanced in 10m on cluster example (observability_replica b). The store may be read-only, out of disk, or gone; reads can keep working throughout, so nothing else will report this.'
+
+  - name: 'the replica metrics store is gone (its series end) while the primary remains: it pages, naming the replica (#526)'
+    interval: 1m
+    input_series:
+      - series: 'vm_rows_inserted_total{k8s_cluster_name="example", job="vmsingle-observability-victoria-metrics-k8s-stack", instance="vmsingle-observability-victoria-metrics-k8s-stack:8428", observability_replica="a", type="promremotewrite"}'
+        values: '0+5000x40'
+      - series: 'vm_rows_inserted_total{k8s_cluster_name="example", job="vmsingle-replica-victoria-metrics-k8s-stack", instance="vmsingle-replica-victoria-metrics-k8s-stack:8428", observability_replica="b", type="promremotewrite"}'
+        values: '0+5000x5 stale'
+      - series: 'vl_rows_ingested_total{k8s_cluster_name="example", job="observability-victoria-logs-single-server", instance="observability-victoria-logs-single-server:9428", observability_replica="a", type="jsonline"}'
+        values: '0+300x40'
+      - series: 'vl_rows_ingested_total{k8s_cluster_name="example", job="replica-victoria-logs-single-server", instance="replica-victoria-logs-single-server:9428", observability_replica="b", type="jsonline"}'
+        values: '0+300x40'
+    alert_rule_test:
+      - eval_time: 30m
+        groupname: platform-alerts.write-path
+        alertname: WritePathDead
+        exp_alerts:
+          - exp_labels: *metricsB
+            exp_annotations: *metricsBAnn
+
+  - name: 'both halves healthy: quiet (#526)'
+    interval: 1m
+    input_series:
+      - series: 'vm_rows_inserted_total{k8s_cluster_name="example", job="vmsingle-observability-victoria-metrics-k8s-stack", instance="vmsingle-observability-victoria-metrics-k8s-stack:8428", observability_replica="a", type="promremotewrite"}'
+        values: '0+5000x40'
+      - series: 'vm_rows_inserted_total{k8s_cluster_name="example", job="vmsingle-replica-victoria-metrics-k8s-stack", instance="vmsingle-replica-victoria-metrics-k8s-stack:8428", observability_replica="b", type="promremotewrite"}'
+        values: '0+5000x40'
+      - series: 'vl_rows_ingested_total{k8s_cluster_name="example", job="observability-victoria-logs-single-server", instance="observability-victoria-logs-single-server:9428", observability_replica="a", type="jsonline"}'
+        values: '0+300x40'
+      - series: 'vl_rows_ingested_total{k8s_cluster_name="example", job="replica-victoria-logs-single-server", instance="replica-victoria-logs-single-server:9428", observability_replica="b", type="jsonline"}'
+        values: '0+300x40'
+    alert_rule_test:
+      - eval_time: 30m
+        groupname: platform-alerts.write-path
+        alertname: WritePathDead
+        exp_alerts: []
+
+  - name: 'both log halves stop ingesting: one alert per half, no duplicate identities (#526)'
+    interval: 1m
+    input_series:
+      - series: 'vm_rows_inserted_total{k8s_cluster_name="example", job="vmsingle-observability-victoria-metrics-k8s-stack", instance="vmsingle-observability-victoria-metrics-k8s-stack:8428", observability_replica="a", type="promremotewrite"}'
+        values: '0+5000x40'
+      - series: 'vm_rows_inserted_total{k8s_cluster_name="example", job="vmsingle-replica-victoria-metrics-k8s-stack", instance="vmsingle-replica-victoria-metrics-k8s-stack:8428", observability_replica="b", type="promremotewrite"}'
+        values: '0+5000x40'
+      - series: 'vl_rows_ingested_total{k8s_cluster_name="example", job="observability-victoria-logs-single-server", instance="observability-victoria-logs-single-server:9428", observability_replica="a", type="jsonline"}'
+        values: '0+300x5 1500x35'
+      - series: 'vl_rows_ingested_total{k8s_cluster_name="example", job="replica-victoria-logs-single-server", instance="replica-victoria-logs-single-server:9428", observability_replica="b", type="jsonline"}'
+        values: '0+300x5 1500x35'
+    alert_rule_test:
+      - eval_time: 30m
+        groupname: platform-alerts.write-path
+        alertname: WritePathDead
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              store: logs
+              k8s_cluster_name: example
+              observability_replica: a
+            exp_annotations:
+              summary: No rows written to the logs store for 10m
+              description: 'vl_rows_ingested_total{job=~"(.+-)?victoria-logs-single-server"} has not advanced in 10m on cluster example (observability_replica a). The store may be read-only, out of disk, or gone; reads can keep working throughout, so nothing else will report this.'
+          - exp_labels: *logsB
+            exp_annotations: *logsBAnn
+
+  - name: 'both log halves gone: the cluster-wide guard pages once, not once per half (#526)'
+    interval: 1m
+    input_series:
+      - series: 'vm_rows_inserted_total{k8s_cluster_name="example", job="vmsingle-observability-victoria-metrics-k8s-stack", instance="vmsingle-observability-victoria-metrics-k8s-stack:8428", observability_replica="a", type="promremotewrite"}'
+        values: '0+5000x40'
+      - series: 'vm_rows_inserted_total{k8s_cluster_name="example", job="vmsingle-replica-victoria-metrics-k8s-stack", instance="vmsingle-replica-victoria-metrics-k8s-stack:8428", observability_replica="b", type="promremotewrite"}'
+        values: '0+5000x40'
+      - series: 'vl_rows_ingested_total{k8s_cluster_name="example", job="observability-victoria-logs-single-server", instance="observability-victoria-logs-single-server:9428", observability_replica="a", type="jsonline"}'
+        values: '0+300x5 stale'
+      - series: 'vl_rows_ingested_total{k8s_cluster_name="example", job="replica-victoria-logs-single-server", instance="replica-victoria-logs-single-server:9428", observability_replica="b", type="jsonline"}'
+        values: '0+300x5 stale'
+    alert_rule_test:
+      - eval_time: 30m
+        groupname: platform-alerts.write-path
+        alertname: WritePathDead
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              store: logs
+              k8s_cluster_name: example
+            exp_annotations:
+              summary: No rows written to the logs store for 10m
+              description: 'vl_rows_ingested_total{job=~"(.+-)?victoria-logs-single-server"} has not advanced in 10m on cluster example. The store may be read-only, out of disk, or gone; reads can keep working throughout, so nothing else will report this.'
+
+  - name: 'single install (no observability_replica label), the log store stops: unchanged, one alert per cluster (#526)'
+    interval: 1m
+    input_series:
+      - series: 'vm_rows_inserted_total{k8s_cluster_name="example", job="vmsingle-observability-victoria-metrics-k8s-stack", instance="vmsingle-observability-victoria-metrics-k8s-stack:8428", type="promremotewrite"}'
+        values: '0+5000x40'
+      - series: 'vl_rows_ingested_total{k8s_cluster_name="example", job="observability-victoria-logs-single-server", instance="observability-victoria-logs-single-server:9428", type="jsonline"}'
+        values: '0+300x5 1500x35'
+    alert_rule_test:
+      - eval_time: 30m
+        groupname: platform-alerts.write-path
+        alertname: WritePathDead
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              store: logs
+              k8s_cluster_name: example
+            exp_annotations:
+              summary: No rows written to the logs store for 10m
+              description: 'vl_rows_ingested_total{job=~"(.+-)?victoria-logs-single-server"} has not advanced in 10m on cluster example. The store may be read-only, out of disk, or gone; reads can keep working throughout, so nothing else will report this.'
+
+  - name: 'single install, both stores healthy: quiet (#526)'
+    interval: 1m
+    input_series:
+      - series: 'vm_rows_inserted_total{k8s_cluster_name="example", job="vmsingle-observability-victoria-metrics-k8s-stack", instance="vmsingle-observability-victoria-metrics-k8s-stack:8428", type="promremotewrite"}'
+        values: '0+5000x40'
+      - series: 'vl_rows_ingested_total{k8s_cluster_name="example", job="observability-victoria-logs-single-server", instance="observability-victoria-logs-single-server:9428", type="jsonline"}'
+        values: '0+300x40'
+    alert_rule_test:
+      - eval_time: 30m
+        groupname: platform-alerts.write-path
+        alertname: WritePathDead
+        exp_alerts: []

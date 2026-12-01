@@ -1,0 +1,150 @@
+# WriterBufferGrowing / WriterQueueDroppingData / WriterDroppingPackets when
+# one destination of a pair is down long enough to fill the writer's capped
+# on-disk queue (#525). Series shapes and label sets are vmagent v1.152.0's
+# own (`-remoteWrite.maxDiskUsagePerURL` at its 536871040-byte minimum):
+# `vmagent_remotewrite_pending_data_bytes` climbs to the cap and stays
+# there, while `vm_persistentqueue_bytes_dropped_total` counts the oldest
+# blocks deleted to make room. `vmagent_remotewrite_packets_dropped_total`
+# (permanent 4xx rejections) does not move.
+rule_files: [rules.yaml]
+evaluation_interval: 1m
+tests:
+  - name: 'control: the buffer of the down destination grows, WriterBufferGrowing fires (#525, unchanged)'
+    interval: 1m
+    input_series: &series
+      - series: 'vmagent_remotewrite_pending_data_bytes{k8s_cluster_name="example", job="vmagent", instance="vmagent:8429", path="/queue/persistent-queue/2_C4C141D8063A96A3", url="2:secret-url"}'
+        values: '0+26800000x20 536800000x40'
+      - series: 'vm_persistentqueue_bytes_dropped_total{k8s_cluster_name="example", job="vmagent", instance="vmagent:8429", path="/queue/persistent-queue/2_C4C141D8063A96A3", name="2:secret-url"}'
+        values: '0x20 0+26800000x40'
+      - series: 'vmagent_remotewrite_packets_dropped_total{k8s_cluster_name="example", job="vmagent", instance="vmagent:8429", url="2:secret-url"}'
+        values: '0x60'
+      - series: 'vmagent_remotewrite_pending_data_bytes{k8s_cluster_name="example", job="vmagent", instance="vmagent:8429", path="/queue/persistent-queue/1_CEEAB97BE4BFCC2C", url="1:secret-url"}'
+        values: '0x60'
+      - series: 'vm_persistentqueue_bytes_dropped_total{k8s_cluster_name="example", job="vmagent", instance="vmagent:8429", path="/queue/persistent-queue/1_CEEAB97BE4BFCC2C", name="1:secret-url"}'
+        values: '0x60'
+    alert_rule_test:
+      - eval_time: 15m
+        groupname: observability-stack.selfalerts
+        alertname: WriterBufferGrowing
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              k8s_cluster_name: example
+              job: vmagent
+              instance: vmagent:8429
+              path: /queue/persistent-queue/2_C4C141D8063A96A3
+              url: 2:secret-url
+            exp_annotations:
+              summary: A writer's remote-write buffer is growing
+              description: 'The buffer for destination 2:secret-url (vmagent_remotewrite_pending_data_bytes, vlagent_remotewrite_pending_data_bytes) has been increasing for 10m. Nothing is lost yet — that is what the buffer is for — and everything will be once it is full. Check the destination and the network policy in front of it.'
+      - eval_time: 15m
+        groupname: observability-stack.selfalerts
+        alertname: WriterQueueDroppingData
+        exp_alerts: []
+
+  - name: 'the queue is full and its oldest data is being deleted: a critical fires and stays firing while it deletes (#525)'
+    interval: 1m
+    input_series: *series
+    alert_rule_test:
+      - eval_time: 35m
+        groupname: observability-stack.selfalerts
+        alertname: WriterQueueDroppingData
+        exp_alerts: &deleting
+          - exp_labels:
+              severity: critical
+              k8s_cluster_name: example
+              job: vmagent
+              path: /queue/persistent-queue/2_C4C141D8063A96A3
+              name: 2:secret-url
+            exp_annotations:
+              summary: A writer's on-disk queue is full and deleting data
+              description: 'The on-disk queue for destination 2:secret-url (vm_persistentqueue_bytes_dropped_total) is at its size cap and has been deleting its oldest data to make room for 10m: that data is lost, and the destination will have a hole for as long as this fires. Bring the destination back (check it and the network policy in front of it); a larger queue only buys time.'
+      - eval_time: 55m
+        groupname: observability-stack.selfalerts
+        alertname: WriterQueueDroppingData
+        exp_alerts: *deleting
+      # The reason for the new rule: the buffer sits flat at its cap, so the
+      # slope-based alert has resolved while data is being deleted.
+      - eval_time: 55m
+        groupname: observability-stack.selfalerts
+        alertname: WriterBufferGrowing
+        exp_alerts: []
+      # A destination that is down answers nothing: no rejection to count.
+      - eval_time: 55m
+        groupname: observability-stack.selfalerts
+        alertname: WriterDroppingPackets
+        exp_alerts: []
+
+  - name: 'the destination recovers and the queue drains: everything resolves (#525)'
+    interval: 1m
+    input_series:
+      - series: 'vmagent_remotewrite_pending_data_bytes{k8s_cluster_name="example", job="vmagent", instance="vmagent:8429", path="/queue/persistent-queue/2_C4C141D8063A96A3", url="2:secret-url"}'
+        values: '0+26800000x20 536800000x20 536800000-53680000x10 0x30'
+      - series: 'vm_persistentqueue_bytes_dropped_total{k8s_cluster_name="example", job="vmagent", instance="vmagent:8429", path="/queue/persistent-queue/2_C4C141D8063A96A3", name="2:secret-url"}'
+        values: '0x20 0+26800000x20 536000000x40'
+      - series: 'vmagent_remotewrite_packets_dropped_total{k8s_cluster_name="example", job="vmagent", instance="vmagent:8429", url="2:secret-url"}'
+        values: '0x80'
+    alert_rule_test:
+      - eval_time: 75m
+        groupname: observability-stack.selfalerts
+        alertname: WriterQueueDroppingData
+        exp_alerts: []
+      - eval_time: 75m
+        groupname: observability-stack.selfalerts
+        alertname: WriterBufferGrowing
+        exp_alerts: []
+      - eval_time: 75m
+        groupname: observability-stack.selfalerts
+        alertname: WriterDroppingPackets
+        exp_alerts: []
+
+  - name: 'a 400 rejection still fires WriterDroppingPackets, and is not a full queue (#525, unchanged)'
+    interval: 1m
+    input_series:
+      - series: 'vmagent_remotewrite_packets_dropped_total{k8s_cluster_name="example", job="vmagent", instance="vmagent:8429", url="2:secret-url"}'
+        values: '0+1x30'
+      - series: 'vm_persistentqueue_bytes_dropped_total{k8s_cluster_name="example", job="vmagent", instance="vmagent:8429", path="/queue/persistent-queue/2_C4C141D8063A96A3", name="2:secret-url"}'
+        values: '0x30'
+    alert_rule_test:
+      - eval_time: 20m
+        groupname: observability-stack.selfalerts
+        alertname: WriterDroppingPackets
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              k8s_cluster_name: example
+              job: vmagent
+              url: 2:secret-url
+            exp_annotations:
+              summary: A writer is dropping packets on its remote-write path
+              description: 'vmagent_remotewrite_packets_dropped_total, vlagent_remotewrite_packets_dropped_total is rising for destination 2:secret-url. Data is being discarded, not delayed: a 400 or 404 from the destination is treated as permanent, and the block is gone, not retried.'
+      - eval_time: 20m
+        groupname: observability-stack.selfalerts
+        alertname: WriterQueueDroppingData
+        exp_alerts: []
+
+  - name: 'the log agent: its queue is full and deleting, the same critical fires (#525)'
+    interval: 1m
+    input_series:
+      - series: 'vlagent_remotewrite_pending_data_bytes{k8s_cluster_name="example", job="vlagent", instance="vlagent:9429", path="/queue/persistent-queue/2_0A1B2C3D4E5F6071", url="2:secret-url"}'
+        values: '0+26800000x20 536800000x40'
+      - series: 'vm_persistentqueue_bytes_dropped_total{k8s_cluster_name="example", job="vlagent", instance="vlagent:9429", path="/queue/persistent-queue/2_0A1B2C3D4E5F6071", name="2:secret-url"}'
+        values: '0x20 0+26800000x40'
+    alert_rule_test:
+      - eval_time: 55m
+        groupname: observability-stack.selfalerts
+        alertname: WriterQueueDroppingData
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              k8s_cluster_name: example
+              job: vlagent
+              path: /queue/persistent-queue/2_0A1B2C3D4E5F6071
+              name: 2:secret-url
+            exp_annotations:
+              summary: A writer's on-disk queue is full and deleting data
+              description: 'The on-disk queue for destination 2:secret-url (vm_persistentqueue_bytes_dropped_total) is at its size cap and has been deleting its oldest data to make room for 10m: that data is lost, and the destination will have a hole for as long as this fires. Bring the destination back (check it and the network policy in front of it); a larger queue only buys time.'
+      - eval_time: 55m
+        groupname: observability-stack.selfalerts
+        alertname: WriterBufferGrowing
+        exp_alerts: []

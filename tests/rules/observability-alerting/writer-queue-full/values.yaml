@@ -1,0 +1,21 @@
+# The alerting plane of tests/rules/observability-stack/writer-queue-full
+# (#525): the same writer self-alerts, with the metric names of
+# presets/self-alerts-victoria.yaml (writer block only).
+stackReleaseName: observability-stack
+tenancy: {}
+notifications:
+  externalUrl: https://grafana.example
+  slack:
+    workspaces:
+      - {name: acme, appTokenSecret: {name: example-slack-bot, key: token}}
+  severities:
+    critical: {receiver: slack, channel: "#alerts-critical"}
+    warning: {receiver: slack, channel: "#alerts"}
+selfAlerts:
+  enabled: true
+  writer:
+    bufferMetric: vmagent_remotewrite_pending_data_bytes
+    droppedPacketsMetric: vmagent_remotewrite_packets_dropped_total
+    bufferMetricsExtra: [vlagent_remotewrite_pending_data_bytes]
+    droppedPacketsMetricsExtra: [vlagent_remotewrite_packets_dropped_total]
+    queueDroppedMetric: vm_persistentqueue_bytes_dropped_total

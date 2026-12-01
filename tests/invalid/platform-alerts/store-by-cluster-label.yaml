@@ -1,0 +1,8 @@
+# expect: has "k8s_cluster_name" in `by`
+# `by` tells apart several processes of one store in one cluster (an `ha`
+# pair's halves); the deadman groups by the cluster label already.
+stores:
+  - name: logs
+    rowsMetric: vl_rows_ingested_total
+    selector: 'job=~"(.+-)?victoria-logs-single-server"'
+    by: [k8s_cluster_name]

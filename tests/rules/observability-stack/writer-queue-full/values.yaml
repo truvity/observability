@@ -1,0 +1,29 @@
+# The cluster's DNS suffix is an input, and this file sets it to a
+# neutral placeholder: a golden render is a tracked file in a public
+# repository, and the default suffix would put in-cluster names into one.
+global:
+  cluster:
+    dnsDomain: cluster.example.
+
+# The smallest shape that keeps `alertmanager.enabled`'s default from
+# rendering the `blackhole` route: one receiver, one default per
+# severity, nothing project-specific. See docs/notifications.md.
+notifications:
+  externalUrl: https://grafana.example
+  slack:
+    workspaces:
+      - {name: acme, appTokenSecret: {name: example-slack-bot, key: token}}
+  severities:
+    critical: {receiver: slack, channel: "#alerts-critical"}
+    warning: {receiver: slack, channel: "#alerts"}
+
+# The writer self-alerts with the metric names of
+# presets/self-alerts-victoria.yaml (writer block only), #525.
+selfAlerts:
+  enabled: true
+  writer:
+    bufferMetric: vmagent_remotewrite_pending_data_bytes
+    droppedPacketsMetric: vmagent_remotewrite_packets_dropped_total
+    bufferMetricsExtra: [vlagent_remotewrite_pending_data_bytes]
+    droppedPacketsMetricsExtra: [vlagent_remotewrite_packets_dropped_total]
+    queueDroppedMetric: vm_persistentqueue_bytes_dropped_total
