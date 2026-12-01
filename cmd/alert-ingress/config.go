@@ -111,11 +111,15 @@ func (i Input) UsesSQS() bool { return i.Mode == ModeSQS || i.Mode == ModeBoth }
 type SQSConfig struct {
 	QueueURL string `yaml:"queueURL"`
 	// Region is derived from QueueURL when empty.
-	Region                   string `yaml:"region"`
-	WaitTimeSeconds          int    `yaml:"waitTimeSeconds"`
-	MaxMessages              int    `yaml:"maxMessages"`
-	VisibilityTimeoutSeconds int    `yaml:"visibilityTimeoutSeconds"`
-	Concurrency              int    `yaml:"concurrency"`
+	Region          string `yaml:"region"`
+	WaitTimeSeconds int    `yaml:"waitTimeSeconds"`
+	MaxMessages     int    `yaml:"maxMessages"`
+	// VisibilityTimeoutSeconds is sent on every receive, so it, not the
+	// queue's own setting, is what hides a received message. Default 300,
+	// the same as the Pulumi queue package. A message still being processed
+	// is extended by this much, every half of it.
+	VisibilityTimeoutSeconds int `yaml:"visibilityTimeoutSeconds"`
+	Concurrency              int `yaml:"concurrency"`
 	// ConfirmSubscriptions makes a signed, allow-listed
 	// SubscriptionConfirmation found in the queue be confirmed (through the
 	// same Verifier.Confirm the webhook uses). Nil means true.
@@ -160,7 +164,7 @@ func (i *Input) validate() error {
 	}
 
 	if q.VisibilityTimeoutSeconds == 0 {
-		q.VisibilityTimeoutSeconds = 60
+		q.VisibilityTimeoutSeconds = 300
 	}
 
 	if q.Concurrency == 0 {

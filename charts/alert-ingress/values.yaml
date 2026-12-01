@@ -87,10 +87,15 @@ input:
     waitTimeSeconds: 20
     # -- Messages per receive, 1-10.
     maxMessages: 10
-    # -- How long a received message is hidden; a message Alertmanager did
-    # not accept returns after this. Keep it above Alertmanager's own timeout
-    # times `maxMessages`.
-    visibilityTimeoutSeconds: 60
+    # -- How long a received message is hidden from other consumers; a message
+    # Alertmanager did not accept returns after this. The consumer sends it on
+    # every receive, so it overrides the queue's own visibility timeout (the
+    # queue's applies only when a receive omits it). While a message is still
+    # being processed (a batch is handled one message at a time) the consumer
+    # extends it with ChangeMessageVisibility every half of this, so a slow
+    # batch is not delivered twice; that needs `sqs:ChangeMessageVisibility`,
+    # and without it the message simply is not extended.
+    visibilityTimeoutSeconds: 300
     # -- Polling workers per pod.
     concurrency: 1
     # -- Confirm an SNS SubscriptionConfirmation found in the queue when its

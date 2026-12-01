@@ -194,6 +194,7 @@ func ConsumerPolicyDocument(queueARN, kmsKeyARN string) (string, error) {
 		"Action": []string{
 			"sqs:ReceiveMessage",
 			"sqs:DeleteMessage",
+			"sqs:ChangeMessageVisibility",
 			"sqs:GetQueueAttributes",
 		},
 		"Resource": queueARN,

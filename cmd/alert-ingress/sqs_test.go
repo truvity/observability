@@ -32,6 +32,12 @@ type fakeSQS struct {
 	deleteErr  error
 	deleted    []string
 	inputs     []*sqs.ReceiveMessageInput
+
+	// The heartbeat runs on its own goroutine: mu guards extended and
+	// extendErr, which it reaches.
+	mu        sync.Mutex
+	extended  []string // receipt handles, in call order
+	extendErr error
 }
 
 func (f *fakeSQS) ReceiveMessage(_ context.Context, in *sqs.ReceiveMessageInput, _ ...func(*sqs.Options)) (*sqs.ReceiveMessageOutput, error) {
@@ -55,6 +61,36 @@ func (f *fakeSQS) DeleteMessage(_ context.Context, in *sqs.DeleteMessageInput, _
 	f.deleted = append(f.deleted, aws.ToString(in.ReceiptHandle))
 
 	return &sqs.DeleteMessageOutput{}, nil
+}
+
+func (f *fakeSQS) ChangeMessageVisibility(
+	_ context.Context, in *sqs.ChangeMessageVisibilityInput, _ ...func(*sqs.Options),
+) (*sqs.ChangeMessageVisibilityOutput, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	f.extended = append(f.extended, aws.ToString(in.ReceiptHandle))
+
+	if f.extendErr != nil {
+		return nil, f.extendErr
+	}
+
+	return &sqs.ChangeMessageVisibilityOutput{}, nil
+}
+
+func (f *fakeSQS) extensions(handle string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	n := 0
+
+	for _, h := range f.extended {
+		if h == handle {
+			n++
+		}
+	}
+
+	return n
 }
 
 func sqsMessage(t *testing.T, handle string, env Envelope) types.Message {
@@ -394,7 +430,7 @@ func TestInputConfig(t *testing.T) {
 	assert.Equal(t, "eu-west-1", in.SQS.Region)
 	assert.Equal(t, 20, in.SQS.WaitTimeSeconds)
 	assert.Equal(t, 10, in.SQS.MaxMessages)
-	assert.Equal(t, 60, in.SQS.VisibilityTimeoutSeconds)
+	assert.Equal(t, 300, in.SQS.VisibilityTimeoutSeconds)
 	assert.Equal(t, 1, in.SQS.Concurrency)
 	assert.False(t, in.HTTP())
 
@@ -422,4 +458,177 @@ func (b *lockedBuffer) String() string {
 	defer b.mu.Unlock()
 
 	return b.buf.String()
+}
+
+// slowAlertmanager answers 200 after delay(n) for its n-th request (from 0).
+func slowAlertmanager(t *testing.T, delay func(n int) time.Duration) *AlertmanagerClient {
+	t.Helper()
+
+	var (
+		mu sync.Mutex
+		n  int
+	)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		mu.Lock()
+		i := n
+		n++
+		mu.Unlock()
+
+		time.Sleep(delay(i))
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(srv.Close)
+
+	return &AlertmanagerClient{URL: srv.URL, HTTPClient: srv.Client()}
+}
+
+// A batch that outlives the visibility timeout is extended: the message
+// being delivered and the one still waiting behind it. A message is not
+// extended once it has been deleted, and nothing is extended once the poll
+// has returned.
+func TestSQSHeartbeatExtendsSlowBatchAndStopsAfterDelete(t *testing.T) {
+	fixture := newSigningFixture(t)
+	srv := newTestServer(t, fixture, baseConfig(), newFakeAlertmanager(t))
+	// The first delivery is slow, the second fast: h1 is deleted while h2
+	// is still waiting, so h2 must keep being extended and h1 must not.
+	srv.Alertmanager = slowAlertmanager(t, func(n int) time.Duration {
+		if n == 0 {
+			return 150 * time.Millisecond
+		}
+
+		return 0
+	})
+
+	fake := &fakeSQS{batch: []types.Message{
+		sqsMessage(t, "h1", findingEnv(fixture, t)),
+		sqsMessage(t, "h2", findingEnv(fixture, t)),
+	}}
+	c := newConsumer(t, srv, fake)
+	c.HeartbeatInterval = 20 * time.Millisecond
+
+	require.NoError(t, c.PollOnce(context.Background()))
+
+	assert.Equal(t, []string{"h1", "h2"}, fake.deleted)
+
+	h1, h2 := fake.extensions("h1"), fake.extensions("h2")
+	assert.Positive(t, h1, "the message being delivered is extended while the batch is slow")
+	assert.Positive(t, h2, "a message waiting in the batch is outstanding too")
+	assert.Equal(t, float64(h1+h2), value(t, srv.Metrics.SQSExtended))
+	assert.Zero(t, value(t, srv.Metrics.SQSExtendErrors))
+
+	time.Sleep(100 * time.Millisecond)
+
+	assert.Equal(t, h1, fake.extensions("h1"), "no extension after the poll returned")
+	assert.Equal(t, h2, fake.extensions("h2"), "no extension after the poll returned")
+}
+
+// Extending is a function of the message being outstanding: once a message
+// is deleted, the batch's later, slower messages keep being extended and
+// the deleted one does not.
+func TestSQSHeartbeatSkipsDeletedMessage(t *testing.T) {
+	fixture := newSigningFixture(t)
+	srv := newTestServer(t, fixture, baseConfig(), newFakeAlertmanager(t))
+	// Instant first delivery, slow second: h1 is deleted before the first
+	// tick and must never be extended; h2 is.
+	srv.Alertmanager = slowAlertmanager(t, func(n int) time.Duration {
+		if n == 0 {
+			return 0
+		}
+
+		return 150 * time.Millisecond
+	})
+
+	fake := &fakeSQS{batch: []types.Message{
+		sqsMessage(t, "h1", findingEnv(fixture, t)),
+		sqsMessage(t, "h2", findingEnv(fixture, t)),
+	}}
+	c := newConsumer(t, srv, fake)
+	c.HeartbeatInterval = 60 * time.Millisecond
+
+	require.NoError(t, c.PollOnce(context.Background()))
+
+	assert.Equal(t, []string{"h1", "h2"}, fake.deleted)
+	assert.Zero(t, fake.extensions("h1"), "a deleted message is never extended")
+	assert.Positive(t, fake.extensions("h2"))
+}
+
+// A message kept for redelivery (Alertmanager refused it) is finished with
+// too: once the poll returns, the heartbeat does not hold it any longer, so
+// it comes back after the timeout. (While the delivery is still being
+// retried the message is outstanding and is extended.)
+func TestSQSHeartbeatStopsForKeptMessage(t *testing.T) {
+	fixture := newSigningFixture(t)
+	srv := newTestServer(t, fixture, baseConfig(), newFakeAlertmanager(t))
+
+	down := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	t.Cleanup(down.Close)
+
+	srv.Alertmanager = &AlertmanagerClient{URL: down.URL, HTTPClient: down.Client()}
+
+	fake := &fakeSQS{batch: []types.Message{sqsMessage(t, "h1", findingEnv(fixture, t))}}
+	c := newConsumer(t, srv, fake)
+	c.HeartbeatInterval = 10 * time.Millisecond
+
+	require.NoError(t, c.PollOnce(context.Background()))
+
+	n := fake.extensions("h1")
+
+	time.Sleep(60 * time.Millisecond)
+
+	assert.Empty(t, fake.deleted)
+	assert.Equal(t, n, fake.extensions("h1"), "a failed message is not held after it is given up")
+}
+
+// A role without sqs:ChangeMessageVisibility (the image rolled out before
+// the policy) must change nothing but the heartbeat: the batch is processed
+// and deleted, the failure is logged and counted, and the message is not
+// extended again.
+func TestSQSHeartbeatFailureNeverBreaksProcessing(t *testing.T) {
+	fixture := newSigningFixture(t)
+	srv := newTestServer(t, fixture, baseConfig(), newFakeAlertmanager(t))
+	srv.Alertmanager = slowAlertmanager(t, func(int) time.Duration { return 100 * time.Millisecond })
+
+	var logs lockedBuffer
+
+	srv.Logger = slog.New(slog.NewTextHandler(&logs, nil))
+
+	fake := &fakeSQS{
+		batch: []types.Message{
+			sqsMessage(t, "h1", findingEnv(fixture, t)),
+			sqsMessage(t, "h2", findingEnv(fixture, t)),
+		},
+		extendErr: errors.New("AccessDenied: not authorized to perform sqs:ChangeMessageVisibility"),
+	}
+	c := newConsumer(t, srv, fake)
+	c.HeartbeatInterval = 20 * time.Millisecond
+
+	require.NoError(t, c.PollOnce(context.Background()))
+
+	assert.Equal(t, []string{"h1", "h2"}, fake.deleted, "processing and deletion are unaffected")
+	assert.Equal(t, float64(2), value(t, srv.Metrics.SQSProcessed))
+	assert.Equal(t, float64(2), value(t, srv.Metrics.SQSDeleted))
+	assert.Equal(t, float64(0), value(t, srv.Metrics.SQSDeleteErrors))
+
+	assert.Equal(t, 1, fake.extensions("h1"), "after a failure the message is not extended again")
+	assert.Equal(t, 1, fake.extensions("h2"), "after a failure the message is not extended again")
+	assert.Equal(t, float64(2), value(t, srv.Metrics.SQSExtendErrors))
+	assert.Zero(t, value(t, srv.Metrics.SQSExtended))
+	assert.Contains(t, logs.String(), "level=WARN")
+	assert.Contains(t, logs.String(), "extending the visibility")
+}
+
+// An empty
+// receive starts no heartbeat.
+func TestSQSHeartbeatIsOffWithoutMessages(t *testing.T) {
+	fixture := newSigningFixture(t)
+	srv := newTestServer(t, fixture, baseConfig(), newFakeAlertmanager(t))
+	fake := &fakeSQS{}
+	c := newConsumer(t, srv, fake)
+
+	require.NoError(t, c.PollOnce(context.Background()))
+	assert.Nil(t, c.startHeartbeat(context.Background(), nil))
+	assert.Empty(t, fake.extended)
 }

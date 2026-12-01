@@ -20,6 +20,7 @@ import (
 type sqsAPI interface {
 	ReceiveMessage(ctx context.Context, in *sqs.ReceiveMessageInput, opts ...func(*sqs.Options)) (*sqs.ReceiveMessageOutput, error)
 	DeleteMessage(ctx context.Context, in *sqs.DeleteMessageInput, opts ...func(*sqs.Options)) (*sqs.DeleteMessageOutput, error)
+	ChangeMessageVisibility(ctx context.Context, in *sqs.ChangeMessageVisibilityInput, opts ...func(*sqs.Options)) (*sqs.ChangeMessageVisibilityOutput, error)
 }
 
 // NewSQSClient builds the client from the default AWS credential chain
@@ -52,6 +53,9 @@ type SQSConsumer struct {
 	ErrorBackoff time.Duration
 	// Now is the clock for message age; time.Now when nil.
 	Now func() time.Time
+	// HeartbeatInterval is how often outstanding messages are extended;
+	// half the visibility timeout when zero.
+	HeartbeatInterval time.Duration
 }
 
 // Run polls until ctx is cancelled, with Config.Concurrency workers.
@@ -109,9 +113,15 @@ func (c *SQSConsumer) PollOnce(ctx context.Context) error {
 
 	c.Metrics.SQSOldestAge.Set(c.oldestAge(out.Messages))
 
+	hb := c.startHeartbeat(ctx, out.Messages)
+	defer hb.stop()
+
 	for _, m := range out.Messages {
 		c.Metrics.SQSReceived.Inc()
-		c.handle(ctx, m)
+		c.handle(ctx, m, hb)
+		// Deleted, or kept on purpose (failed, rejected): either way this
+		// message is no longer ours to hold.
+		hb.finish(m)
 	}
 
 	return nil
@@ -150,19 +160,19 @@ func (c *SQSConsumer) oldestAge(msgs []types.Message) float64 {
 	return oldest
 }
 
-func (c *SQSConsumer) handle(ctx context.Context, m types.Message) {
+func (c *SQSConsumer) handle(ctx context.Context, m types.Message, hb *visibilityHeartbeat) {
 	id := aws.ToString(m.MessageId)
 
 	var env Envelope
 
 	if m.Body == nil {
-		c.reject(ctx, m, "", ReasonMalformed, "message has no body")
+		c.reject(ctx, m, hb, "", ReasonMalformed, "message has no body")
 		return
 	}
 
 	if err := json.Unmarshal([]byte(*m.Body), &env); err != nil {
 		// The decoder's message can quote body bytes; log only the kind.
-		c.reject(ctx, m, "", ReasonMalformed, "body is not an SNS notification envelope")
+		c.reject(ctx, m, hb, "", ReasonMalformed, "body is not an SNS notification envelope")
 		return
 	}
 
@@ -177,7 +187,7 @@ func (c *SQSConsumer) handle(ctx context.Context, m types.Message) {
 
 	switch res.verdict {
 	case verdictRejected:
-		c.reject(ctx, m, res.topic, res.reason, res.detail)
+		c.reject(ctx, m, hb, res.topic, res.reason, res.detail)
 	case verdictFailed:
 		c.Metrics.SQSFailed.Inc()
 		c.Logger.Warn("alertmanager did not accept the alert; leaving the message for redelivery",
@@ -189,7 +199,7 @@ func (c *SQSConsumer) handle(ctx context.Context, m types.Message) {
 		}
 
 		c.Metrics.SQSProcessed.Inc()
-		c.delete(ctx, m)
+		c.delete(ctx, m, hb)
 	}
 }
 
@@ -202,7 +212,7 @@ func (c *SQSConsumer) handle(ctx context.Context, m types.Message) {
 // once the list is fixed); a bad signature is evidence; a failed confirmation (network or AWS error) must be retried. Left on the queue,
 // it returns after the visibility timeout until the queue's redrive policy
 // moves it to the dead-letter queue.
-func (c *SQSConsumer) reject(ctx context.Context, m types.Message, topic, reason, detail string) {
+func (c *SQSConsumer) reject(ctx context.Context, m types.Message, hb *visibilityHeartbeat, topic, reason, detail string) {
 	c.Server.countRejected(topic, reason, detail)
 	c.Metrics.SQSRejected.WithLabelValues(reason).Inc()
 
@@ -212,10 +222,14 @@ func (c *SQSConsumer) reject(ctx context.Context, m types.Message, topic, reason
 	}
 
 	c.Logger.Warn("queue message rejected and deleted", "messageId", aws.ToString(m.MessageId), "reason", reason)
-	c.delete(ctx, m)
+	c.delete(ctx, m, hb)
 }
 
-func (c *SQSConsumer) delete(ctx context.Context, m types.Message) {
+func (c *SQSConsumer) delete(ctx context.Context, m types.Message, hb *visibilityHeartbeat) {
+	// Stop extending before deleting: once the delete is sent the receipt
+	// handle may be refused, and an extension must not follow it.
+	hb.finish(m)
+
 	_, err := c.Client.DeleteMessage(ctx, &sqs.DeleteMessageInput{
 		QueueUrl:      aws.String(c.Config.QueueURL),
 		ReceiptHandle: m.ReceiptHandle,
@@ -229,4 +243,129 @@ func (c *SQSConsumer) delete(ctx context.Context, m types.Message) {
 	}
 
 	c.Metrics.SQSDeleted.Inc()
+}
+
+// visibilityHeartbeat keeps the messages of one received batch invisible to
+// other consumers for as long as this consumer still holds them. A message
+// is outstanding from the receive until it is deleted or finished with, and
+// that includes the messages waiting in the batch behind a slow one. Every
+// interval (half the visibility timeout) each outstanding message is set
+// to the full timeout again with ChangeMessageVisibility.
+//
+// An extension that fails (for example the role lacks
+// sqs:ChangeMessageVisibility, as when the image is deployed before the
+// policy) never affects processing: it is logged, counted, and that message
+// is not extended again. The batch then behaves as it did without a
+// heartbeat. A nil *visibilityHeartbeat does nothing.
+type visibilityHeartbeat struct {
+	c    *SQSConsumer
+	mu   sync.Mutex
+	open map[string]types.Message // by receipt handle
+	quit chan struct{}
+	done chan struct{}
+}
+
+// extendCallTimeout bounds one ChangeMessageVisibility call, so a hung call
+// cannot hold up the message being processed (finish waits for it).
+const extendCallTimeout = 10 * time.Second
+
+func (c *SQSConsumer) startHeartbeat(ctx context.Context, msgs []types.Message) *visibilityHeartbeat {
+	timeout := time.Duration(c.Config.VisibilityTimeoutSeconds) * time.Second
+
+	interval := c.HeartbeatInterval
+	if interval <= 0 {
+		interval = timeout / 2
+	}
+
+	if len(msgs) == 0 || timeout <= 0 || interval <= 0 {
+		return nil
+	}
+
+	h := &visibilityHeartbeat{
+		c: c, open: make(map[string]types.Message, len(msgs)),
+		quit: make(chan struct{}), done: make(chan struct{}),
+	}
+
+	for _, m := range msgs {
+		if m.ReceiptHandle != nil {
+			h.open[*m.ReceiptHandle] = m
+		}
+	}
+
+	go func() {
+		defer close(h.done)
+
+		t := time.NewTicker(interval)
+		defer t.Stop()
+
+		for {
+			select {
+			case <-h.quit:
+				return
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				h.extend(ctx)
+			}
+		}
+	}()
+
+	return h
+}
+
+// finish stops extending m. When it returns no further extension of m is
+// started.
+func (h *visibilityHeartbeat) finish(m types.Message) {
+	if h == nil || m.ReceiptHandle == nil {
+		return
+	}
+
+	h.mu.Lock()
+	delete(h.open, *m.ReceiptHandle)
+	h.mu.Unlock()
+}
+
+// stop ends the heartbeat and waits for it.
+func (h *visibilityHeartbeat) stop() {
+	if h == nil {
+		return
+	}
+
+	close(h.quit)
+	<-h.done
+}
+
+func (h *visibilityHeartbeat) extend(ctx context.Context) {
+	c := h.c
+
+	h.mu.Lock()
+	defer h.mu.Unlock()
+
+	for handle, m := range h.open {
+		callCtx, cancel := context.WithTimeout(ctx, extendCallTimeout)
+		_, err := c.Client.ChangeMessageVisibility(callCtx, &sqs.ChangeMessageVisibilityInput{
+			QueueUrl:          aws.String(c.Config.QueueURL),
+			ReceiptHandle:     m.ReceiptHandle,
+			VisibilityTimeout: int32(c.Config.VisibilityTimeoutSeconds),
+		})
+
+		cancel()
+
+		if err != nil {
+			delete(h.open, handle)
+
+			if ctx.Err() != nil {
+				return
+			}
+
+			c.Metrics.SQSExtendErrors.Inc()
+			c.Logger.Warn("extending the visibility of a queue message failed; it is not extended again "+
+				"and may be delivered to another consumer if it outlives the timeout",
+				"messageId", aws.ToString(m.MessageId), "error", err)
+
+			continue
+		}
+
+		c.Metrics.SQSExtended.Inc()
+	}
 }

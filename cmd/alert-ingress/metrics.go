@@ -66,6 +66,8 @@ type Metrics struct {
 	SQSRejected      *prometheus.CounterVec
 	SQSReceiveErrors prometheus.Counter
 	SQSDeleteErrors  prometheus.Counter
+	SQSExtended      prometheus.Counter
+	SQSExtendErrors  prometheus.Counter
 	SQSOldestAge     prometheus.Gauge
 }
 
@@ -135,6 +137,14 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 		Name: "alert_ingress_sqs_delete_errors_total",
 		Help: "Failed DeleteMessage calls; the message will be delivered again.",
 	})
+	m.SQSExtended = prometheus.NewCounter(prometheus.CounterOpts{
+		Name: "alert_ingress_sqs_visibility_extensions_total",
+		Help: "ChangeMessageVisibility calls that extended a message still being processed.",
+	})
+	m.SQSExtendErrors = prometheus.NewCounter(prometheus.CounterOpts{
+		Name: "alert_ingress_sqs_visibility_extension_errors_total",
+		Help: "Failed ChangeMessageVisibility calls (for example the role lacks the permission); processing goes on and the message is not extended again.",
+	})
 	m.SQSOldestAge = prometheus.NewGauge(prometheus.GaugeOpts{
 		Name: "alert_ingress_sqs_oldest_message_age_seconds",
 		Help: "Age, by SentTimestamp, of the oldest message in the latest receive; 0 after an empty receive.",
@@ -146,7 +156,7 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 
 	reg.MustRegister(m.Messages, m.Rejected, m.AlertmanagerPostFailures, m.StaleTransitions, m.OrderEvictions,
 		m.SQSReceived, m.SQSProcessed, m.SQSDeleted, m.SQSConfirmed, m.SQSFailed,
-		m.SQSRejected, m.SQSReceiveErrors, m.SQSDeleteErrors, m.SQSOldestAge)
+		m.SQSRejected, m.SQSReceiveErrors, m.SQSDeleteErrors, m.SQSExtended, m.SQSExtendErrors, m.SQSOldestAge)
 
 	return m
 }
