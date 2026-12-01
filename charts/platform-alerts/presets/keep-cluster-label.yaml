@@ -34,3 +34,5 @@ groups:
     keepClusterLabel: true
   workloadAbsent:
     keepClusterLabel: true
+  cloudwatchInsights:
+    keepClusterLabel: true

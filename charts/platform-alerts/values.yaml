@@ -1372,6 +1372,43 @@ groups:
     # `pendingPods.keepClusterLabel`).
     keepClusterLabel: false
 
+  # Records an OTLP receiver dropped from what the CloudWatch Logs Insights
+  # reader sent it.
+  #
+  # Off by default: it reads a series that exists only where
+  # `observability-emitters` `cloudwatchLogs.readMode: insights` runs AND its
+  # `podMonitor` scrapes the reader (both are the chart's defaults for that
+  # mode). The reader (`cmd/cwlogs-insights-reader`) exports
+  #   cwlogs_insights_otlp_rejected_records_total   counter, no labels: the
+  #     `partial_success.rejected_log_records` of every accepted request
+  #   cwlogs_insights_otlp_warnings_total           counter, no labels: answers
+  #     with a `partial_success.error_message` and nothing rejected
+  # An OTLP receiver may answer HTTP 200 and still drop some or all of the
+  # records. The OTLP specification forbids retrying such a request, so the
+  # reader moves on and the records are NOT re-sent: this alert is the only
+  # signal of the loss. The receiver's message is in the reader's log (warn
+  # level, `error_message`), never a label. The count says how many, not
+  # which: replaying the window would send the records the receiver accepted
+  # again (docs/reference.md, `readMode: insights`).
+  #
+  # One alert per reader pod. The warning-only counter has no alert on
+  # purpose (nothing is lost); query it, or add a rule of your own.
+  cloudwatchInsights:
+    enabled: false
+    # -- Look-back, and so how long the alert stays after the last
+    # rejection. Longer than a poll (2m by default) so one rejected batch
+    # is seen by several evaluations; shorter than a day, since a
+    # rejection is not an incident that outlives its cause.
+    window: 15m
+    # -- 0s: a rejected record is lost, there is nothing to wait out.
+    for: 0s
+    # -- Warning: some logs of one source were dropped, not the platform.
+    # Raise it where those logs are the audit trail.
+    severity: warning
+    # -- Keep the series' own `clusterLabel` on the alert (see
+    # `pendingPods.keepClusterLabel`).
+    keepClusterLabel: false
+
   # -- THE VENDORED UPSTREAM RULE PACK (restructure step 4). OFF by default; see
   # upstream/PIN.yaml for the pinned sources and docs/reference.md for the keys.
   #

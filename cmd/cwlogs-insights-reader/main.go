@@ -157,6 +157,7 @@ func run() error {
 		Sink: &OTLPSink{
 			URL: cfg.OTLPURL, Region: cfg.Region, LogGroup: cfg.LogGroup,
 			HTTP: &http.Client{Timeout: 30 * time.Second}, Retries: 10, Sleep: sleep,
+			Metrics: metrics, Logger: logger,
 		},
 		StatePath: cfg.StatePath, State: state, Overlap: cfg.Overlap, MaxWindow: cfg.MaxWindow,
 		InitialLB: cfg.InitialLB, Metrics: metrics, Logger: logger,

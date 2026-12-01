@@ -1,0 +1,67 @@
+# groups.cloudwatchInsights: CloudWatchInsightsRecordsRejected fires on a rise
+# of the reader's rejected-record counter (OTLP partial success, HTTP 200),
+# once per reader pod, and stays quiet on a healthy reader, on warnings that
+# reject nothing, and once the rejection has aged out of the window.
+rule_files:
+- rules.yaml
+evaluation_interval: 1m
+tests:
+- name: records rejected by the receiver fire one alert per reader pod
+  interval: 1m
+  input_series:
+  # The counter exists at 0 from the pod's start; one request loses 3 records.
+  - series: 'cwlogs_insights_otlp_rejected_records_total{k8s_cluster_name="a",namespace="observability",pod="logs-reader-0",job="observability/logs-reader",instance="10.0.0.1:8889"}'
+    values: '0x9 3x20'
+  # A second cluster's reader with the same pod name stays healthy.
+  - series: 'cwlogs_insights_otlp_rejected_records_total{k8s_cluster_name="b",namespace="observability",pod="logs-reader-0",job="observability/logs-reader",instance="10.0.1.1:8889"}'
+    values: '0x30'
+  alert_rule_test:
+  - eval_time: 12m
+    groupname: platform-alerts.cloudwatch-insights
+    alertname: CloudWatchInsightsRecordsRejected
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        k8s_cluster_name: a
+        k8s_namespace_name: observability
+        namespace: observability
+        pod: logs-reader-0
+      exp_annotations:
+        summary: The collector rejected log records read by logs-reader-0 from CloudWatch Logs Insights
+        description: 'The collector behind CloudWatch Logs Insights reader observability/logs-reader-0 answered HTTP 200 and reported about 3 log records as rejected in the last 15m. They were not retried (OTLP forbids it) and are not in the log store. The reader''s log has one warn line per answer with the receiver''s `error_message`; the count says how many, not which. Fix the cause (a processor or exporter refusing the records). The answer carries a count, not the records'' identities, so a replay of the window would send the records the receiver did accept a second time.'
+- name: a healthy reader and a warning-only answer stay quiet
+  interval: 1m
+  input_series:
+  - series: 'cwlogs_insights_otlp_rejected_records_total{k8s_cluster_name="a",namespace="observability",pod="logs-reader-0",job="observability/logs-reader",instance="10.0.0.1:8889"}'
+    values: '0x40'
+  # Warnings are a separate counter: nothing was lost, nothing alerts.
+  - series: 'cwlogs_insights_otlp_warnings_total{k8s_cluster_name="a",namespace="observability",pod="logs-reader-0",job="observability/logs-reader",instance="10.0.0.1:8889"}'
+    values: '0+1x40'
+  alert_rule_test:
+  - eval_time: 30m
+    groupname: platform-alerts.cloudwatch-insights
+    alertname: CloudWatchInsightsRecordsRejected
+    exp_alerts: []
+- name: the alert clears once the rejection has left the window
+  interval: 1m
+  input_series:
+  - series: 'cwlogs_insights_otlp_rejected_records_total{k8s_cluster_name="a",namespace="observability",pod="logs-reader-0",job="observability/logs-reader",instance="10.0.0.1:8889"}'
+    values: '0x4 5x60'
+  alert_rule_test:
+  - eval_time: 10m
+    groupname: platform-alerts.cloudwatch-insights
+    alertname: CloudWatchInsightsRecordsRejected
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        k8s_cluster_name: a
+        k8s_namespace_name: observability
+        namespace: observability
+        pod: logs-reader-0
+      exp_annotations:
+        summary: The collector rejected log records read by logs-reader-0 from CloudWatch Logs Insights
+        description: 'The collector behind CloudWatch Logs Insights reader observability/logs-reader-0 answered HTTP 200 and reported about 5 log records as rejected in the last 15m. They were not retried (OTLP forbids it) and are not in the log store. The reader''s log has one warn line per answer with the receiver''s `error_message`; the count says how many, not which. Fix the cause (a processor or exporter refusing the records). The answer carries a count, not the records'' identities, so a replay of the window would send the records the receiver did accept a second time.'
+  - eval_time: 40m
+    groupname: platform-alerts.cloudwatch-insights
+    alertname: CloudWatchInsightsRecordsRejected
+    exp_alerts: []
