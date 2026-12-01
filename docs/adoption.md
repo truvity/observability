@@ -449,6 +449,62 @@ below is the work, in the order it has to happen. Every entry since
 CHANGELOG.md with its opt-out; the ones that need a step beyond a bump
 are below.
 
+### 0.115.0 → 0.116.0
+
+**Each write-path store names its series; the inhibit rule is same-incident
+only; the portal chart is gone (breaking).**
+
+CHANGELOG.md has the `**Breaking` bullet under `## v0.116.0`. The steps below
+come **before the bump**, in this order; the rest ask a look.
+
+1. **Before bumping `platform-alerts` where `groups.writePath.enabled` is on (the
+   default): give every `stores[]` entry a `selector`**, label matchers without
+   braces that pick that store's own series (`selector: 'job="vmsingle-metrics"'`),
+   or set `writePath: false` on a store that is idle on purpose. An estate on
+   `presets/stores-victoria.yaml` needs nothing: the preset carries the
+   selectors. The render now refuses a missing or non-narrowing selector, a
+   `rowsMetric` with braces (the labels belong in the selector), two entries with
+   one `name`, and two entries with the same counter and selector.
+2. **Before bumping `observability-alerting` or `observability-stack`: decide the
+   inhibit scope.** The built-in rule now mutes a `warning` only under a
+   `critical` of the same incident (`alert_family` and `alert_resource`), so a
+   warning that an unrelated critical in the same namespace used to hide will
+   now notify. To keep the old namespace-wide rule as well, set
+   `notifications.inhibit.namespaceWide.enabled: true`; never write
+   `namespaceWide.equal: []` (refused). If you customised
+   `notifications.inhibit.equal` for the old rule, move that list to
+   `namespaceWide.equal`: `inhibit.equal` now only narrows the same-incident
+   rule. The alerts that gain `alert_family`/`alert_resource`
+   (`NodeMemoryPressure*`, `EnvoyRoute5xxRatio*` and `EnvoyRouteP99Latency*`,
+   the certificate expiry pair) resolve and fire again once on the upgrade.
+3. **Before bumping `observability-emitters`, if you override
+   `kubeStateMetricsDrop.ephemeralJobs.keepMetrics`: add `kube_job_failed` to
+   it**, or `BackupJobFailed` reads nothing for those Jobs (it now reads the
+   Job's terminal Failed condition). An override that keeps only Jobs that are
+   not backups (janitors, say) needs nothing.
+4. **Do not bump an `observability-portal` pin to 0.116.0:** the chart and the
+   portal image are no longer published from this release (earlier releases
+   stay published). Retire the install first, as kernel did (kernel#5010).
+5. **Bump the pins** (charts `0.116.0`).
+
+**Check.** Render before (old pin) and after (new pin). The diff is the
+expressions, labels and annotations of these rules, plus the Alertmanager
+inhibit rule; nothing else moves unless an opt-in below is turned on:
+`WritePathDead` and its absent guard (where `writePath` is on); `BackupJobFailed`,
+`CronJobNotSucceeding`, `VolumeSmallerThanClaimed` and the three
+`*StoreSnapshotOlderThanWindow` rules in the stack and alerting charts; every
+rule that uses the absent guard, and `SelfAlertSourceAbsent`; the ESO rules
+(where `groups.eso` is on); the annotations of `ACKTerminalReconcileErrors`; and
+the `alert_family`/`alert_resource` labels on the paired `platform-alerts` rules.
+
+**Look, no action.** The backup rules read one series per object, and
+`CronJobNotSucceeding` also fires for a CronJob that has never succeeded;
+`ESOWebhookDown` pages per webhook Service, with a new `ESOWebhookReplicaDown`
+warning, and it loses its `pod` label and gains `namespace` and `job`, so a
+silence or route that matched it on `pod` needs `job`; the absent guards see
+unlabelled sources. `groups.ack.terminalCondition` and `groups.nats.stalled` are
+new and off by default.
+
 ### 0.95.1 → 0.96.0
 
 **`ha` takes the object form only (breaking).**
