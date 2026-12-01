@@ -88,3 +88,4 @@ jobs:
       - run: '[ "${{ needs.recipes.result }}" = "success" ]'
       # Skipped on a push; anything but success or skipped is a failure.
       - run: '[ "${{ needs.default-change-guard.result }}" != "failure" ] && [ "${{ needs.default-change-guard.result }}" != "cancelled" ]'
+      - run: '[ "${{ needs.rulecheck-coverage.result }}" = "success" ]'
