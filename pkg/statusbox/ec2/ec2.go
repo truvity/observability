@@ -57,6 +57,8 @@ var (
 	gravitonRE = regexp.MustCompile(`^[a-z]+[0-9]+g[a-z]*\.`)
 	dbFileRE   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 	kmsARNRE   = regexp.MustCompile(`^arn:[a-z-]+:kms:[a-z0-9-]+:[0-9]{12}:key/[A-Za-z0-9-]+$`)
+	// imageIDRE is an EC2 image ID: "ami-" and 8 or 17 hex digits.
+	imageIDRE = regexp.MustCompile(`^ami-([0-9a-f]{8}|[0-9a-f]{17})$`)
 )
 
 // Args is NewEC2's whole input. Unlike statusbox.Args it holds no secret
@@ -139,6 +141,16 @@ type Args struct {
 	InstanceType string
 	// RootVolumeGiB defaults to DefaultRootVolumeGiB.
 	RootVolumeGiB int
+
+	// ImageID pins the image: an "ami-..." ID in the account and region the
+	// box runs in, of the architecture InstanceType gives (arm64 for a
+	// Graviton type). Empty keeps the lookup, the newest Amazon Linux 2023
+	// image on every run, so any apply after Amazon publishes one replaces the
+	// instance. With an ID the launch template's image changes only when the
+	// caller changes the ID; the module does not check the ID names an image
+	// of the right family or architecture, AWS refuses a launch that does not
+	// fit the instance type.
+	ImageID string
 	// HealthFailMinutes defaults to DefaultHealthFailMinutes.
 	HealthFailMinutes int
 
@@ -373,6 +385,10 @@ func (a Args) validateStorageAndSize() []error {
 
 	if a.HealthFailMinutes < 0 {
 		errs = append(errs, fmt.Errorf("statusbox/ec2: HealthFailMinutes %d is negative", a.HealthFailMinutes))
+	}
+
+	if a.ImageID != "" && !imageIDRE.MatchString(a.ImageID) {
+		errs = append(errs, fmt.Errorf("statusbox/ec2: ImageID %q is not an image ID (%s)", a.ImageID, imageIDRE))
 	}
 
 	return errs

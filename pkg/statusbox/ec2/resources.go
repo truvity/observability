@@ -163,7 +163,7 @@ func (a Args) applianceArgs(name string, c composed) *asg.Args {
 				return tags
 			},
 		},
-		Image: asg.ImageArgs{SSMParameter: a.architecture().ssmAMI},
+		Image: a.imageArgs(),
 		Instance: asg.InstanceArgs{
 			Type:       a.instanceType(),
 			RootVolume: &asg.RootVolumeArgs{SizeGiB: a.rootVolumeGiB()},
@@ -204,6 +204,17 @@ func (a Args) applianceArgs(name string, c composed) *asg.Args {
 	}
 
 	return args
+}
+
+// imageArgs is the image the launch template runs: the pinned ID when
+// Args.ImageID is set, otherwise the newest Amazon Linux 2023 image of the
+// architecture, read from Amazon's public parameter on every run.
+func (a Args) imageArgs() asg.ImageArgs {
+	if a.ImageID != "" {
+		return asg.ImageArgs{ID: pulumi.String(a.ImageID)}
+	}
+
+	return asg.ImageArgs{SSMParameter: a.architecture().ssmAMI}
 }
 
 // securityGroupDescription is the group's description. A description cannot
