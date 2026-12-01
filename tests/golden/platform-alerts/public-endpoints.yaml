@@ -21,15 +21,18 @@ spec:
         # over `window` is the share of checks that passed; below
         # `maxSuccessRatio` for `for` is an outage, one failed check is
         # not. `avg by` keeps Gatus's own `name` and `group` and the
-        # estate's labels; the SCRAPING cluster's identity is then
-        # overwritten by the label_replace from `endpoint_cluster`, the
-        # environment the host belongs to, so the alert routes as that
-        # environment's. `severity` is likewise the series' own
+        # estate's labels, per SCRAPING cluster. The scraper's
+        # identity is then overwritten by the label_replace from
+        # `endpoint_cluster`, the environment the host belongs to, so
+        # the alert routes as that environment's, and `min by` takes the
+        # worst scraper's share: several clusters scraping the box are one
+        # alert per environment and endpoint (a failure any scraper reads
+        # pages). `severity` is likewise the series' own
         # `endpoint_severity`: an endpoint without both labels never
         # matches.
         - alert: PublicEndpointDown
           expr: >-
-            label_replace(label_replace(avg by (k8s_cluster_name, name, group, endpoint_cluster, endpoint_severity, endpoint_host, owner) (avg_over_time(gatus_results_endpoint_success{endpoint_cluster!="", endpoint_severity!="", job="status-box"}[5m])) < 0.5, "severity", "$1", "endpoint_severity", "(.+)"), "k8s_cluster_name", "$1", "endpoint_cluster", "(.+)")
+            label_replace(min by (k8s_cluster_name, name, group, endpoint_cluster, endpoint_severity, endpoint_host, owner) (label_replace(avg by (k8s_cluster_name, name, group, endpoint_cluster, endpoint_severity, endpoint_host, owner) (avg_over_time(gatus_results_endpoint_success{endpoint_cluster!="", endpoint_severity!="", job="status-box"}[5m])), "k8s_cluster_name", "$1", "endpoint_cluster", "(.+)")) < 0.5, "severity", "$1", "endpoint_severity", "(.+)")
           for: 5m
           labels:
             team: platform

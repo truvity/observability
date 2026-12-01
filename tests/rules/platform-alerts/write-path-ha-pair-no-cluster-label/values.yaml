@@ -1,0 +1,11 @@
+# WritePathDead for an `ha` pair (#526) with `clusterLabel: ""`: one
+# selector matches both halves' log store, `by` tells them apart.
+clusterLabel: ""
+stores:
+  - name: logs
+    rowsMetric: vl_rows_ingested_total
+    selector: 'job=~"(.+-)?victoria-logs-single-server"'
+    by: [observability_replica]
+groups:
+  storeLimits:
+    enabled: false

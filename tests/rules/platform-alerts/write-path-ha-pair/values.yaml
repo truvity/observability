@@ -1,0 +1,21 @@
+# WritePathDead with the stores of an `ha` pair (#526, docs/high-availability.md):
+# two releases of observability-stack in ONE namespace of ONE cluster, the
+# primary `observability` and the replica `replica`. Each store's own scrape
+# carries `observability_replica` (a | b). The stores are the documented
+# preset, presets/stores-victoria.yaml, verbatim.
+groups:
+  backups: {enabled: false}
+  volumes: {enabled: false}
+  storeLimits: {enabled: false}
+  writePath: {enabled: true}
+stores:
+  - name: metrics
+    rowsMetric: vm_rows_inserted_total
+    selector: 'job=~"vmsingle-.+"'
+    by: [observability_replica]
+    freeSpaceMetric: vm_free_disk_space_bytes
+    freeSpaceLimitMetric: vm_free_disk_space_limit_bytes
+  - name: logs
+    rowsMetric: vl_rows_ingested_total
+    selector: 'job=~"(.+-)?victoria-logs-single-server"'
+    by: [observability_replica]

@@ -350,6 +350,7 @@ is a rule that never fires):
 | `selfAlerts.writer.bufferMetricsExtra` | `[vlagent_remotewrite_pending_data_bytes]` | the log agent's, in the same rule |
 | `selfAlerts.writer.droppedPacketsMetric` | `vmagent_remotewrite_packets_dropped_total` | data discarded, summed `by (url)` |
 | `selfAlerts.writer.droppedPacketsMetricsExtra` | the log agent's counter, if it exports one | same |
+| `selfAlerts.writer.queueDroppedMetric` | `vm_persistentqueue_bytes_dropped_total` | **a full queue deleting its oldest data**, per queue (`name` is the destination); both agents' queues export it |
 | `selfAlerts.gateway.queueSizeMetric` / `queueCapacityMetric` | `otelcol_exporter_queue_size` / `otelcol_exporter_queue_capacity` | an exporter queue above `queueRatio`, per `exporter` (one per destination and signal) |
 | `selfAlerts.gateway.exportFailedMetricPrefix` / `enqueueFailedMetricPrefix` | `otelcol_exporter` prefixes | send and enqueue failures, per `exporter` |
 
@@ -357,8 +358,25 @@ The writers' own series must reach a store the primary's vmalert reads
 (scrape the emitters' `PodMonitor`s into it); otherwise the names return
 nothing. A buffer that is deliberately down (a replica being rebuilt) will
 fire `WriterBufferGrowing` for its URL while it grows; that is the signal the
-runbook above tells you to watch, and once the buffer is full the drop rule
-takes over.
+runbook above tells you to watch. Once the buffer reaches its cap it stops
+growing, so `WriterBufferGrowing` resolves while the queue deletes its oldest
+data to make room: `WriterQueueDroppingData` (`queueDroppedMetric`) is the
+page for that, and fires for as long as data is being deleted.
+`WriterDroppingPackets` does not: it counts blocks the destination REJECTED
+(a 400, 409 or 415), and a destination that is down answers nothing.
+
+### The platform rules in a pair
+
+`charts/platform-alerts` `WritePathDead` watches each store by `selector`,
+and a pair's two halves share the selectors of
+`presets/stores-victoria.yaml` (one namespace, one cluster, the same chart:
+`job=~"vmsingle-.+"` matches both `vmsingle-<primary>-…` and
+`vmsingle-<replica>-…`). The preset therefore also sets
+`by: [observability_replica]`, the label each half's own scrape carries:
+the deadman is per half, so a replica whose store stopped writing (read-only
+on a full disk, or gone) pages naming `observability_replica` while the
+primary keeps writing. An estate with its own `stores` list sets `by` on each
+entry the same way; without it the half that still writes hides the other.
 
 ## Backup
 

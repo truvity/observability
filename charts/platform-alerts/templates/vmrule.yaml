@@ -83,6 +83,14 @@ counter and selector would watch one store twice.
 {{- if not $narrows -}}
 {{- fail (printf "platform-alerts: store %q has the `selector` %q, which does not narrow to one store: it needs at least one `label=\"value\"` (non-empty) or `label=~\"regex\"` (not .* or .+) on a label other than __name__ and the cluster label. Otherwise every store's %s is summed and a healthy one hides a dead one." .name .selector .rowsMetric) -}}
 {{- end -}}
+{{- range $l := (.by | default list) -}}
+{{- if or (eq $l "__name__") (eq $l $.Values.clusterLabel) -}}
+{{- fail (printf "platform-alerts: store %q has %q in `by`. `by` names the labels that tell apart two processes of this store matched by one selector (an `ha` pair's `observability_replica`); the cluster label is always grouped on already, and __name__ is the metric." $st.name $l) -}}
+{{- end -}}
+{{- end -}}
+{{- if ne (len (.by | default list)) (len (uniq (.by | default list))) -}}
+{{- fail (printf "platform-alerts: store %q lists a label twice in `by`." .name) -}}
+{{- end -}}
 {{- $key := printf "%s{%s}" .rowsMetric (nospace .selector) -}}
 {{- if hasKey $watched $key -}}
 {{- fail (printf "platform-alerts: stores %q and %q watch the same series (%s). One store's series under two names is two alerts for one outage, and one of them is not the store it says; give each entry its own selector." (get $watched $key) .name $key) -}}
@@ -304,6 +312,7 @@ spec:
       rules:
         {{- range $store := $writeStores }}
         {{- $sel := printf "%s{%s}" $store.rowsMetric $store.selector }}
+        {{- $sby := $store.by | default list }}
         # The write-path deadman for {{ $store.name }}.
         #
         # An alert on a store's read-only FLAG cannot fire in its own
@@ -322,9 +331,24 @@ spec:
         # fires for a cluster whose store series went away, and for no
         # store series at all. The alert keeps the series' own cluster
         # label.
+        {{- if $sby }}
+        #
+        # Per {{ join ", " $sby }} too (`by`): one selector matches several
+        # processes of this store in one cluster (the two halves of an `ha`
+        # pair), so the rate side is summed per process and a half that
+        # stopped is not hidden by the half that still writes. The last
+        # line fires for a half whose series went away while the cluster
+        # still reports the store; with nothing left at all, the absent
+        # guard's cluster-wide line answers. Series without the label (a
+        # single install) group as one, unchanged.
+        {{- end }}
         - alert: WritePathDead
           expr: >-
-            (sum by ({{ $.Values.clusterLabel }}) (rate({{ $sel }}[{{ $g.window }}])) == 0) or {{ include "platform-alerts.absentGuard" (dict "root" $ "sel" $sel) }}
+            {{- $cb := join ", " (prepend $sby $.Values.clusterLabel) }}
+            {{- $nonEmpty := include "platform-alerts.withMatcher" (dict "sel" $sel "m" (printf `%s!=""` $.Values.clusterLabel)) }}
+            {{- range $l := $sby }}{{- $nonEmpty = include "platform-alerts.withMatcher" (dict "sel" $nonEmpty "m" (printf `%s!=""` $l)) }}{{- end }}
+            (sum by ({{ $cb }}) (rate({{ $sel }}[{{ $g.window }}])) == 0) or {{ include "platform-alerts.absentGuard" (dict "root" $ "sel" $sel) }}
+            {{- if $sby }} or ((group by ({{ $cb }}) (max_over_time({{ $nonEmpty }}[{{ $.Values.absentLookback }}])) unless group by ({{ $cb }}) ({{ $nonEmpty }})) and on ({{ $.Values.clusterLabel }}) group by ({{ $.Values.clusterLabel }}) ({{ $sel }})){{ end }}
           for: {{ $g.for }}
           labels:
             {{- include "platform-alerts.labels" (dict "root" $ "severity" $g.severity "omit" $.Values.clusterLabel) | nindent 12 }}
@@ -334,9 +358,20 @@ spec:
         # `or vector(0)` makes the rule fire for both shapes of the
         # failure: the counter stops moving, and the counter disappears
         # because the store is gone.
+        {{- if $sby }}
+        # Per {{ join ", " $sby }} (`by`): a process of this store that
+        # stopped, or whose series went away while another still reports,
+        # fires on its own; `absent` answers for no series at all.
+        {{- end }}
         - alert: WritePathDead
           expr: >-
+            {{- if $sby }}
+            {{- $nonEmpty := $sel }}
+            {{- range $l := $sby }}{{- $nonEmpty = include "platform-alerts.withMatcher" (dict "sel" $nonEmpty "m" (printf `%s!=""` $l)) }}{{- end }}
+            (sum by ({{ join ", " $sby }}) (rate({{ $sel }}[{{ $g.window }}])) == 0) or ((group by ({{ join ", " $sby }}) (max_over_time({{ $nonEmpty }}[{{ $.Values.absentLookback }}])) unless group by ({{ join ", " $sby }}) ({{ $nonEmpty }})) and on () group ({{ $sel }})) or absent({{ $sel }})
+            {{- else }}
             (sum(rate({{ $sel }}[{{ $g.window }}])) or vector(0)) == 0
+            {{- end }}
           for: {{ $g.for }}
           labels:
             {{- include "platform-alerts.labels" (dict "root" $ "severity" $g.severity) | nindent 12 }}
@@ -345,7 +380,7 @@ spec:
           annotations:
             summary: "No rows written to the {{ $store.name }} store for {{ $g.for }}"
             description: >-
-              {{ $store.rowsMetric }}{{ "{" }}{{ $store.selector }}{{ "}" }} has not advanced in {{ $g.for }}{{ include "platform-alerts.onCluster" $ }}. The store may be
+              {{ $store.rowsMetric }}{{ "{" }}{{ $store.selector }}{{ "}" }} has not advanced in {{ $g.for }}{{ include "platform-alerts.onCluster" $ }}{{ range $l := $sby }}{{ printf "{{ with $labels.%s }} (%s %s){{ end }}" $l $l "{{ . }}" }}{{ end }}. The store may be
               read-only, out of disk, or gone; reads can keep working throughout, so
               nothing else will report this.
             {{- with (include "platform-alerts.runbook" (dict "root" $ "alert" "WritePathDead")) }}{{ . | nindent 12 }}{{- end }}
@@ -603,8 +638,13 @@ spec:
     {{- $cl := .Values.clusterLabel }}
     {{- $sel := printf `%s!="", %s!=""` $g.clusterFrom $g.severityFrom }}
     {{- if $g.job }}{{- $sel = printf `%s, job=%q` $sel $g.job }}{{- end }}
-    {{- /* The scraper's cluster label stays in the `by` (two scrapers are two
-           alerts, never a merged mean) and is then overwritten. */}}
+    {{- /* The share is taken per scraper first (the scraper's cluster label
+           stays in the `by`: two scrapers' samples are never one merged
+           mean), the cluster label is then overwritten from `clusterFrom`,
+           and `min by` reduces the scrapers, now series with equal labels,
+           to the worst one. Overwriting at the very end instead made two
+           scrapers of one failing endpoint two identical output series, so
+           the rule errored instead of paging (#527). */}}
     {{- $by := list "name" "group" $g.clusterFrom $g.severityFrom }}
     {{- if $cl }}{{- $by = prepend $by $cl }}{{- end }}
     {{- if $g.hostFrom }}{{- $by = append $by $g.hostFrom }}{{- end }}
@@ -624,17 +664,21 @@ spec:
         # over `window` is the share of checks that passed; below
         # `maxSuccessRatio` for `for` is an outage, one failed check is
         # not. `avg by` keeps Gatus's own `name` and `group` and the
-        # estate's labels; the SCRAPING cluster's identity is then
-        # overwritten by the label_replace from `{{ $g.clusterFrom }}`, the
-        # environment the host belongs to, so the alert routes as that
-        # environment's. `severity` is likewise the series' own
+        # estate's labels, per SCRAPING cluster{{ if $cl }}. The scraper's
+        # identity is then overwritten by the label_replace from
+        # `{{ $g.clusterFrom }}`, the environment the host belongs to, so
+        # the alert routes as that environment's, and `min by` takes the
+        # worst scraper's share: several clusters scraping the box are one
+        # alert per environment and endpoint (a failure any scraper reads
+        # pages){{ end }}. `severity` is likewise the series' own
         # `{{ $g.severityFrom }}`: an endpoint without both labels never
         # matches.
         - alert: {{ $g.alertName }}
           expr: >-
-            {{- $avg := printf "avg by (%s) (avg_over_time(%s{%s}[%s])) < %v" (join ", " $by) $g.metric $sel $g.window $g.maxSuccessRatio }}
+            {{- $avg := printf "avg by (%s) (avg_over_time(%s{%s}[%s]))" (join ", " $by) $g.metric $sel $g.window }}
+            {{- if $cl }}{{- $avg = printf `min by (%s) (label_replace(%s, %q, "$1", %q, "(.+)"))` (join ", " $by) $avg $cl $g.clusterFrom }}{{- end }}
+            {{- $avg = printf "%s < %v" $avg $g.maxSuccessRatio }}
             {{- $avg = printf `label_replace(%s, "severity", "$1", %q, "(.+)")` $avg $g.severityFrom }}
-            {{- if $cl }}{{- $avg = printf `label_replace(%s, %q, "$1", %q, "(.+)")` $avg $cl $g.clusterFrom }}{{- end }}
             {{ $avg }}
           for: {{ $g.for }}
           {{- with $static }}

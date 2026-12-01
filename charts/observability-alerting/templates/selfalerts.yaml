@@ -46,7 +46,7 @@ least one Slack workspace is declared and Alertmanager is rendered.
     (list $sa.ingest.metric $sa.logStore.metric $sa.traceStore.metric
           $sa.cardinality.hourlyCurrentSeriesMetric $sa.cardinality.dailyCurrentSeriesMetric
           $sa.logStreamChurn.streamsCreatedMetric $sa.traceStreamChurn.streamsCreatedMetric
-          $sa.writer.bufferMetric $sa.writer.droppedPacketsMetric
+          $sa.writer.bufferMetric $sa.writer.droppedPacketsMetric $sa.writer.queueDroppedMetric
           $sa.gateway.queueSizeMetric $sa.proxyConcurrency.limitedRequestsMetric
           $sa.diskGuard.metrics.freeSpaceMetric $sa.diskGuard.logs.freeSpaceMetric $sa.diskGuard.traces.freeSpaceMetric)
     ($sa.writer.bufferMetricsExtra | default list) ($sa.writer.droppedPacketsMetricsExtra | default list) -}}
@@ -352,6 +352,40 @@ spec:
               {{`{{ $labels.url }}`}}. Data is being
               discarded, not delayed: a 400 or 404 from the destination is
               treated as permanent, and the block is gone, not retried.
+        {{- end }}
+        {{- if $sa.writer.queueDroppedMetric }}
+        # WriterQueueDroppingData. The loss WriterBufferGrowing warns of,
+        # once it happens. Every writer's on-disk queue is capped (the
+        # metrics agent's by the volume split per destination, the log
+        # agent's by `maxDiskUsagePerURL`); at the cap the queue deletes its
+        # OLDEST blocks to make room and counts the bytes. The buffer then
+        # sits flat at the cap, its slope goes to zero and
+        # WriterBufferGrowing resolves about 15 minutes in while data is
+        # being deleted, and WriterDroppingPackets stays silent: it counts
+        # rejections, and a destination that is down answers nothing.
+        # This rule fires for as long as the queue deletes, and resolves
+        # once the destination is back and the queue drains (#525).
+        #
+        # Per queue: the series carry the queue's `path` and `name` (the
+        # destination, as the agents name it in their `url` label); the
+        # metrics agent and the log agent share the queue, so one name
+        # covers both.
+        - alert: WriterQueueDroppingData
+          expr: >-
+            sum without (pod, instance) (rate({{ $sa.writer.queueDroppedMetric }}[5m])) > 0
+          for: {{ $sa.writer.for }}
+          labels:
+            severity: {{ $sa.writer.severity }}
+          annotations:
+            summary: "A writer's on-disk queue is full and deleting data"
+            description: >-
+              The on-disk queue for destination {{`{{ $labels.name }}`}}
+              ({{ $sa.writer.queueDroppedMetric }}) is at its size cap and
+              has been deleting its oldest data to make room for {{ $sa.writer.for }}:
+              that data is lost, and the destination will have a hole for
+              as long as this fires. Bring the destination back (check it
+              and the network policy in front of it); a larger queue only
+              buys time.
         {{- end }}
 
         {{- if and $sa.gateway.queueSizeMetric $sa.gateway.queueCapacityMetric }}

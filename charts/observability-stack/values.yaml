@@ -1769,6 +1769,16 @@ selfAlerts:
   #     bufferMetricsExtra: [vlagent_remotewrite_pending_data_bytes]
   #     droppedPacketsMetric: vmagent_remotewrite_packets_dropped_total
   #     droppedPacketsMetricsExtra: [vlagent_remotewrite_packets_dropped_total]
+  #     queueDroppedMetric: vm_persistentqueue_bytes_dropped_total
+  #
+  # `queueDroppedMetric` renders `WriterQueueDroppingData`: the bytes a
+  # writer's on-disk queue deleted because it was full (oldest first). The
+  # queue is capped, so a destination down long enough stops the buffer
+  # growing (WriterBufferGrowing resolves) while data is being deleted, and
+  # a destination that answers nothing is not a rejection
+  # (WriterDroppingPackets stays silent). Both agents share the queue, so
+  # one name covers both; its series carry `name` (the destination), not
+  # `url`.
   #
   # The gateway's own queue is the `gateway` block above: its series
   # carry an `exporter` label, one per destination and signal.
@@ -1777,6 +1787,7 @@ selfAlerts:
     bufferMetricsExtra: []
     droppedPacketsMetric: ""
     droppedPacketsMetricsExtra: []
+    queueDroppedMetric: ""
     for: 10m
     severity: critical
   proxyConcurrency:

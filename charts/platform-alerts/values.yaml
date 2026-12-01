@@ -90,11 +90,13 @@ namespaceSelector: ".*"
 #     - name: metrics
 #       rowsMetric: vm_rows_inserted_total
 #       selector: 'job=~"vmsingle-.+"'
+#       by: [observability_replica]
 #       freeSpaceMetric: vm_free_disk_space_bytes
 #       freeSpaceLimitMetric: vm_free_disk_space_limit_bytes
 #     - name: logs
 #       rowsMetric: vl_rows_ingested_total
 #       selector: 'job=~"(.+-)?victoria-logs-single-server"'
+#       by: [observability_replica]
 #
 # `name` labels the alert, and must be unique. `rowsMetric` is the counter
 # the write-path deadman watches (a bare metric name). `selector` is label
@@ -108,7 +110,13 @@ namespaceSelector: ".*"
 # refused, as are two entries with the same counter and selector. With a
 # `clusterLabel` the deadman is per cluster: a cluster whose store stopped
 # writing, or whose store series went away, fires with that cluster's label
-# while the other clusters' stores keep writing.
+# while the other clusters' stores keep writing. `by` (optional) names the
+# labels that tell apart several processes of one store that the selector
+# matches in ONE cluster, the two halves of an `ha` pair
+# (`observability_replica`, docs/high-availability.md): the deadman is then
+# per process too, so the half that still writes does not hide the half
+# that stopped. Series without the label group as one (a single install is
+# unchanged); `__name__` and `clusterLabel` are refused.
 #
 # Idle stores: the deadman reads "no rows" as "dead", so it only suits a
 # store that always receives something. A Kubernetes estate's metrics store

@@ -1,0 +1,12 @@
+# PublicEndpointDown when the status box is scraped from more than one
+# cluster (#527): each cluster's observability-emitters
+# `metrics.scrape.static` carries the same entry, so a shared store (or both
+# halves of an `ha` pair) holds the box's series once per scraper,
+# identical but for the scraper's own k8s_cluster_name.
+groups:
+  backups: {enabled: false}
+  writePath: {enabled: false}
+  volumes: {enabled: false}
+  storeLimits: {enabled: false}
+  publicEndpoints:
+    enabled: true

@@ -1,0 +1,99 @@
+# PublicEndpointDown when the status box is scraped from two clusters
+# (#527). The series are the label set a twinproduction/gatus:v5.37.0
+# `/metrics` gives one endpoint, as each agent stores it: identical except
+# for the scraper's own k8s_cluster_name. The share is taken per scraper
+# and the worst scraper's share is the alert's: one alert per environment
+# and endpoint, however many clusters scrape the box.
+rule_files: [rules.yaml]
+evaluation_interval: 1m
+tests:
+  - name: 'control: one scraper, a public endpoint failing every check pages (#527, unchanged)'
+    interval: 1m
+    input_series:
+      - series: 'gatus_results_endpoint_success{k8s_cluster_name="cluster-a", job="status-box", instance="gatus:8080", group="public", name="shop.example", key="public_shop-example", type="HTTP", endpoint_cluster="prod", endpoint_severity="critical", endpoint_host="shop.example"}'
+        values: '0x20'
+    alert_rule_test: &down
+      - eval_time: 15m
+        groupname: platform-alerts.public-endpoints
+        alertname: PublicEndpointDown
+        exp_alerts:
+          - exp_labels:
+              k8s_cluster_name: prod
+              severity: critical
+              group: public
+              name: shop.example
+              endpoint_cluster: prod
+              endpoint_severity: critical
+              endpoint_host: shop.example
+            exp_annotations:
+              summary: shop.example is failing from outside (prod)
+              description: "The status box, which probes every public hostname from outside the estate the way a customer reaches it (DNS, TLS, CDN, tunnel, gateway, application), saw only 0% of its checks of shop.example (public / shop.example) pass over the last 5m, for 5m. Customers see the same failure. First checks: the endpoint's recent results and failing condition on the status page; the host from outside (curl -sv https://<host>/); the CDN and tunnel in front of the environment; the gateway's pods; then the application's own pods and alerts."
+
+  - name: 'two scrapers see the same endpoint failing: it evaluates and pages once per environment and endpoint (#527)'
+    interval: 1m
+    input_series:
+      - series: 'gatus_results_endpoint_success{k8s_cluster_name="cluster-a", job="status-box", instance="gatus:8080", group="public", name="shop.example", key="public_shop-example", type="HTTP", endpoint_cluster="prod", endpoint_severity="critical", endpoint_host="shop.example"}'
+        values: '0x20'
+      - series: 'gatus_results_endpoint_success{k8s_cluster_name="cluster-b", job="status-box", instance="gatus:8080", group="public", name="shop.example", key="public_shop-example", type="HTTP", endpoint_cluster="prod", endpoint_severity="critical", endpoint_host="shop.example"}'
+        values: '0x20'
+    alert_rule_test: *down
+
+  - name: 'three scrapers see the same endpoint failing: still one alert (#527)'
+    interval: 1m
+    input_series:
+      - series: 'gatus_results_endpoint_success{k8s_cluster_name="cluster-a", job="status-box", instance="gatus:8080", group="public", name="shop.example", key="public_shop-example", type="HTTP", endpoint_cluster="prod", endpoint_severity="critical", endpoint_host="shop.example"}'
+        values: '0x20'
+      - series: 'gatus_results_endpoint_success{k8s_cluster_name="cluster-b", job="status-box", instance="gatus:8080", group="public", name="shop.example", key="public_shop-example", type="HTTP", endpoint_cluster="prod", endpoint_severity="critical", endpoint_host="shop.example"}'
+        values: '0x20'
+      - series: 'gatus_results_endpoint_success{k8s_cluster_name="cluster-c", job="status-box", instance="gatus:8080", group="public", name="shop.example", key="public_shop-example", type="HTTP", endpoint_cluster="prod", endpoint_severity="critical", endpoint_host="shop.example"}'
+        values: '0x20'
+    alert_rule_test: *down
+
+  - name: 'two scrapers, only one reads the endpoint failing: the worst scraper pages, once (#527)'
+    interval: 1m
+    input_series:
+      - series: 'gatus_results_endpoint_success{k8s_cluster_name="cluster-a", job="status-box", instance="gatus:8080", group="public", name="shop.example", key="public_shop-example", type="HTTP", endpoint_cluster="prod", endpoint_severity="critical", endpoint_host="shop.example"}'
+        values: '0x20'
+      - series: 'gatus_results_endpoint_success{k8s_cluster_name="cluster-b", job="status-box", instance="gatus-eu:8080", group="public", name="shop.example", key="public_shop-example", type="HTTP", endpoint_cluster="prod", endpoint_severity="critical", endpoint_host="shop.example"}'
+        values: '1x20'
+    alert_rule_test: *down
+
+  - name: 'two scrapers, the endpoint healthy: no alert, no evaluation error (#527)'
+    interval: 1m
+    input_series:
+      - series: 'gatus_results_endpoint_success{k8s_cluster_name="cluster-a", job="status-box", instance="gatus:8080", group="public", name="shop.example", key="public_shop-example", type="HTTP", endpoint_cluster="prod", endpoint_severity="critical", endpoint_host="shop.example"}'
+        values: '1x20'
+      - series: 'gatus_results_endpoint_success{k8s_cluster_name="cluster-b", job="status-box", instance="gatus:8080", group="public", name="shop.example", key="public_shop-example", type="HTTP", endpoint_cluster="prod", endpoint_severity="critical", endpoint_host="shop.example"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 15m
+        groupname: platform-alerts.public-endpoints
+        alertname: PublicEndpointDown
+        exp_alerts: []
+      - eval_time: 15m
+        groupname: platform-alerts.public-endpoints
+        alertname: PublicEndpointDownProbesAbsent
+        exp_alerts: []
+
+  - name: 'two scrapers, one stops scraping the box: the deadman fires for that scraping cluster only (#527, unchanged)'
+    interval: 1m
+    input_series:
+      - series: 'gatus_results_endpoint_success{k8s_cluster_name="cluster-a", job="status-box", instance="gatus:8080", group="public", name="shop.example", key="public_shop-example", type="HTTP", endpoint_cluster="prod", endpoint_severity="critical", endpoint_host="shop.example"}'
+        values: '1x40'
+      - series: 'gatus_results_endpoint_success{k8s_cluster_name="cluster-b", job="status-box", instance="gatus:8080", group="public", name="shop.example", key="public_shop-example", type="HTTP", endpoint_cluster="prod", endpoint_severity="critical", endpoint_host="shop.example"}'
+        values: '1x5 stale'
+    alert_rule_test:
+      - eval_time: 30m
+        groupname: platform-alerts.public-endpoints
+        alertname: PublicEndpointDownProbesAbsent
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              k8s_cluster_name: cluster-b
+            exp_annotations:
+              summary: No labelled gatus_results_endpoint_success series for 15m on cluster cluster-b
+              description: 'gatus_results_endpoint_success{endpoint_cluster!="", endpoint_severity!=""} has not been seen in 15m on cluster cluster-b, so PublicEndpointDown cannot fire even if a public endpoint is down. Check that the status box is up (its own deadman and the probe of its public health page), that the agent''s scrape of it is up (up{job=...} of charts/observability-emitters `metrics.scrape.static`), and that the box still serves its metrics with the endpoint labels.'
+      - eval_time: 30m
+        groupname: platform-alerts.public-endpoints
+        alertname: PublicEndpointDown
+        exp_alerts: []

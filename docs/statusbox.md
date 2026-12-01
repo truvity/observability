@@ -520,7 +520,9 @@ The wiring, from the box to a rule:
    (`PublicEndpointDown`) fires when an endpoint's share of passing checks
    stays below a threshold, takes the alert's cluster and severity from the
    series' labels, and has a deadman (`PublicEndpointDownProbesAbsent`) for
-   the day the series stop arriving. An endpoint labelled with no severity
+   the day the series stop arriving. Several clusters may scrape the box
+   into one store: the share is taken per scraper and the worst one pages,
+   once per environment and endpoint. An endpoint labelled with no severity
    never pages: label only what should.
 
 Pulled rather than pushed for the same reason as the alerts-read path: the
