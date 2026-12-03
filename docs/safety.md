@@ -243,6 +243,18 @@ Job under two `instance` labels) no longer make the join fail with
 "duplicate time series". These shapes are evaluated by vmalert-tool in
 tests/rules/platform-alerts/ (`just rules-test`).
 
+"Newest" is the newest Job that still EXISTS, and a CronJob may keep
+its failed Jobs while deleting its successful ones at once
+(`successfulJobsHistoryLimit: 0`, or a short `ttlSecondsAfterFinished`
+that the failed Job outlives). Its one kept failure is then the newest
+Job left however many runs succeeded after it, and the alert fired until
+another run failed or someone deleted the Job. So the newest Job now
+counts only when it was created no earlier than the CronJob's last
+success, `kube_cronjob_status_last_successful_time` (the same gauge
+`CronJobNotSucceeding` reads, which outlives the Job it came from). A
+CronJob with no success recorded has no such series, and nothing
+changes for it.
+
 ### A backup CronJob that never succeeded
 
 `CronJobNotSucceeding` read only `kube_cronjob_status_last_successful_time`,
