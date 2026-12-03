@@ -239,3 +239,48 @@ tests:
       exp_annotations:
         description: 'The newest Job of this CronJob has failed (its Failed condition is True: retries exhausted or deadline exceeded). If it is a backup, treat the last successful run as the real recovery point until a later run succeeds.'
         summary: Job backup/daily-1 failed
+- name: 'a kept failed Job is superseded by a later success whose Job is already gone (successfulJobsHistoryLimit 0)'
+  interval: 1m
+  input_series:
+  - series: kube_job_created{k8s_cluster_name="a",namespace="backup",job_name="guard-1"}
+    values: 946677600x30
+  - series: kube_job_owner{k8s_cluster_name="a",namespace="backup",job_name="guard-1",owner_kind="CronJob",owner_name="guard"}
+    values: 1x30
+  - series: kube_job_status_failed{k8s_cluster_name="a",namespace="backup",job_name="guard-1",reason="DeadlineExceeded"}
+    values: 1x30
+  - series: kube_job_failed{k8s_cluster_name="a",namespace="backup",job_name="guard-1",condition="true"}
+    values: 1x30
+  - series: kube_cronjob_status_last_successful_time{k8s_cluster_name="a",namespace="backup",cronjob="guard"}
+    values: 946764000x30
+  alert_rule_test:
+  - eval_time: 20m
+    groupname: platform-alerts.backups
+    alertname: BackupJobFailed
+    exp_alerts: []
+- name: a failed newest Job created after the last success still fires
+  interval: 1m
+  input_series:
+  - series: kube_job_created{k8s_cluster_name="a",namespace="backup",job_name="daily-2"}
+    values: 946764000x30
+  - series: kube_job_owner{k8s_cluster_name="a",namespace="backup",job_name="daily-2",owner_kind="CronJob",owner_name="daily"}
+    values: 1x30
+  - series: kube_job_status_failed{k8s_cluster_name="a",namespace="backup",job_name="daily-2",reason="BackoffLimitExceeded"}
+    values: 3x30
+  - series: kube_job_failed{k8s_cluster_name="a",namespace="backup",job_name="daily-2",condition="true"}
+    values: 1x30
+  - series: kube_cronjob_status_last_successful_time{k8s_cluster_name="a",namespace="backup",cronjob="daily"}
+    values: 946677600x30
+  alert_rule_test:
+  - eval_time: 20m
+    groupname: platform-alerts.backups
+    alertname: BackupJobFailed
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        k8s_cluster_name: a
+        namespace: backup
+        k8s_namespace_name: backup
+        job_name: daily-2
+      exp_annotations:
+        description: 'The newest Job of this CronJob has failed (its Failed condition is True: retries exhausted or deadline exceeded). If it is a backup, treat the last successful run as the real recovery point until a later run succeeds.'
+        summary: Job backup/daily-2 failed

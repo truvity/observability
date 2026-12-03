@@ -90,6 +90,15 @@ spec:
         # many-to-one join with two right-hand series fails the whole
         # query. A `max by` outside the join cannot repair that.
         #
+        # A CronJob whose successful Jobs are deleted at once
+        # (`successfulJobsHistoryLimit: 0`, a short TTL) while one failed
+        # Job is kept leaves that failed Job as the newest one still there,
+        # however many runs succeeded after it. So the newest Job only
+        # counts when it was created at or after the CronJob's last success
+        # (`kube_cronjob_status_last_successful_time`): a success after the
+        # failure supersedes it even when that success's Job is gone. With
+        # no success recorded the term is empty and nothing changes.
+        #
         # Scoped to Jobs owned by a CronJob
         # (`kube_job_owner{owner_kind="CronJob"}`): a standalone Job has
         # no schedule and so no later run to supersede it, and this
@@ -105,6 +114,10 @@ spec:
                 )
               ),
               newest_per_cronjob = max by (k8s_cluster_name, namespace, owner_name) (cronjob_jobs),
+              last_success = label_replace(
+                max by (k8s_cluster_name, namespace, cronjob) (kube_cronjob_status_last_successful_time{namespace=~"^(platform|product-a)$"}),
+                "owner_name", "$1", "cronjob", "(.+)"
+              ),
               suspended_cronjobs = label_replace(
                 max by (k8s_cluster_name, namespace, cronjob) (kube_cronjob_spec_suspend{namespace=~"^(platform|product-a)$"}) == 1,
                 "owner_name", "$1", "cronjob", "(.+)"
@@ -114,6 +127,9 @@ spec:
               kube_job_failed{namespace=~"^(platform|product-a)$", condition="true"}
               and on (k8s_cluster_name, namespace, job_name) (
                 cronjob_jobs == on (k8s_cluster_name, namespace, owner_name) group_left() newest_per_cronjob
+                unless on (k8s_cluster_name, namespace, job_name) (
+                  cronjob_jobs < on (k8s_cluster_name, namespace, owner_name) group_left() last_success
+                )
                 unless on (k8s_cluster_name, namespace, owner_name) suspended_cronjobs
               )
             ) == 1

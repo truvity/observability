@@ -74,6 +74,9 @@ func TestBackupJobFailedExprIsTheNewestJobJoin(t *testing.T) {
 		"    max by (k8s_cluster_name, namespace, job_name, owner_name) (\n"+
 		"      kube_job_owner{namespace=~\".*\", owner_kind=\"CronJob\"}\n    )\n  ),\n"+
 		"  newest_per_cronjob = max by (k8s_cluster_name, namespace, owner_name) (cronjob_jobs),\n"+
+		"  last_success = label_replace(\n"+
+		"    max by (k8s_cluster_name, namespace, cronjob) (kube_cronjob_status_last_successful_time{namespace=~\".*\"}),\n"+
+		"    \"owner_name\", \"$1\", \"cronjob\", \"(.+)\"\n  ),\n"+
 		"  suspended_cronjobs = label_replace(\n"+
 		"    max by (k8s_cluster_name, namespace, cronjob) (kube_cronjob_spec_suspend{namespace=~\".*\"}) == 1,\n"+
 		"    \"owner_name\", \"$1\", \"cronjob\", \"(.+)\"\n  )\n"+
@@ -81,6 +84,8 @@ func TestBackupJobFailedExprIsTheNewestJobJoin(t *testing.T) {
 		"  kube_job_failed{namespace=~\".*\", condition=\"true\"}\n"+
 		"  and on (k8s_cluster_name, namespace, job_name) (\n"+
 		"    cronjob_jobs == on (k8s_cluster_name, namespace, owner_name) group_left() newest_per_cronjob\n"+
+		"    unless on (k8s_cluster_name, namespace, job_name) (\n"+
+		"      cronjob_jobs < on (k8s_cluster_name, namespace, owner_name) group_left() last_success\n    )\n"+
 		"    unless on (k8s_cluster_name, namespace, owner_name) suspended_cronjobs\n  )\n) == 1",
 		expr)
 
@@ -99,7 +104,10 @@ func TestBackupJobFailedExprIsTheNewestJobJoin(t *testing.T) {
 func TestBackupJobFailedNamespaceSelectorIsThreaded(t *testing.T) {
 	expr, _ := backupsRule(t, "golden/platform-alerts/everything.yaml", "BackupJobFailed")
 
-	for _, metric := range []string{"kube_job_created", "kube_job_owner", "kube_job_failed", "kube_cronjob_spec_suspend"} {
+	for _, metric := range []string{
+		"kube_job_created", "kube_job_owner", "kube_job_failed",
+		"kube_cronjob_spec_suspend", "kube_cronjob_status_last_successful_time",
+	} {
 		assert.Containsf(t, expr, metric+`{namespace=~"example-.*"`, "%s: expr does not scope %s by namespaceSelector", expr, metric)
 	}
 }
