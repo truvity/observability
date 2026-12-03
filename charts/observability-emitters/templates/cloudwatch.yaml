@@ -71,6 +71,10 @@ spec:
         observability-emitters/config-checksum: {{ $config | sha256sum }}
     spec:
       serviceAccountName: {{ include "observability-emitters.cloudwatch.serviceAccountName" . }}
+      {{- if include "observability-emitters.otlp.caReloadActive" . }}
+      {{- /* The ca-reload container signals the collector process: see "Picking up a CA that changed on disk" in _helpers.tpl. */}}
+      shareProcessNamespace: true
+      {{- end }}
       securityContext:
         {{- toYaml $c.podSecurityContext | nindent 8 }}
       {{- with $c.nodeSelector }}
@@ -158,6 +162,9 @@ spec:
           volumeMounts:
             - name: queue
               mountPath: /var/lib/otelcol
+        {{- end }}
+        {{- if include "observability-emitters.otlp.caReloadActive" . }}
+        {{- include "observability-emitters.otlp.caReloadContainer" . | nindent 8 }}
         {{- end }}
       volumes:
         - name: config

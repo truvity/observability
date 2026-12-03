@@ -188,6 +188,10 @@ spec:
         observability-emitters/config-checksum: {{ $config | sha256sum }}
     spec:
       serviceAccountName: {{ $full }}
+      {{- if include "observability-emitters.otlp.caReloadActive" . }}
+      {{- /* The ca-reload container signals the collector process: see "Picking up a CA that changed on disk" in _helpers.tpl. */}}
+      shareProcessNamespace: true
+      {{- end }}
       {{- /*
         The queue volume arrives owned by root, and the collector image
         does not run as root. Without an fsGroup the extension that owns
@@ -281,6 +285,9 @@ spec:
             {{- with (include "observability-emitters.otlp.caVolumeMounts" .) }}
             {{- . | nindent 12 }}
             {{- end }}
+        {{- if include "observability-emitters.otlp.caReloadActive" . }}
+        {{- include "observability-emitters.otlp.caReloadContainer" . | nindent 8 }}
+        {{- end }}
       volumes:
         - name: config
           configMap:

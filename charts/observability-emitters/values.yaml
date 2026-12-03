@@ -974,6 +974,58 @@ nodeExporter:
   enabled: false
 
 ###############################################################################
+# Restarting a collector when its CA changes.
+#
+# The OTLP gateway and the CloudWatch reader are OpenTelemetry collectors,
+# and a collector reads an exporter's `tls.ca_file` once, at start. A CA
+# Secret that is rotated (a destination moved to a certificate under a new
+# root) is refreshed on disk by the kubelet but not in the running process, so
+# every send then fails with "certificate signed by unknown authority" until
+# the pod is restarted by hand. `tls.reload_interval` does not cover it (it
+# reloads the client certificate and key, not the CA) and a pod-template
+# checksum cannot, because this chart knows the Secret's name, not its content.
+#
+# So a pod with at least one destination `caSecret` gets a small watcher
+# container. It hashes the mounted CA files every `interval` seconds and, when
+# they changed, sends the collector process SIGTERM; the kubelet restarts that
+# container (the pod, its volume and its queue stay). A pod with no `caSecret`
+# is rendered exactly as before. The metrics agent (vm-operator mounts and
+# re-reads its `tlsConfig.ca.secret`) and the container-log agent (vlagent
+# re-reads `tlsCAFile` on each request) need none of this.
+###############################################################################
+caReload:
+  # -- Render the watcher wherever a collector has a `caSecret`. Turn it off
+  # only if something else (a reloader controller) restarts the pods when the
+  # Secret changes.
+  enabled: true
+  # -- Seconds between hashes of the CA files. The kubelet refreshes a
+  # mounted Secret on its own sync period (about a minute), so a shorter
+  # interval buys nothing.
+  interval: 60
+  # -- Seconds to wait after a change before acting, so that every CA volume
+  # the kubelet refreshes has landed and one rotation is one restart.
+  settle: 15
+  # -- Any image with `sh`, `sha256sum`, `cut`, `cat`, `pidof` and `kill`.
+  image:
+    repository: busybox
+    tag: 1.37.0
+  # -- The watcher does almost nothing; memory request == limit, no CPU limit.
+  resources:
+    requests:
+      cpu: 5m
+      memory: 16Mi
+    limits:
+      memory: 16Mi
+  # -- Pod Security `restricted`. The watcher runs as the pod's own user (the
+  # collector's), which is what lets it signal the collector process.
+  containerSecurityContext:
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop:
+        - ALL
+
+###############################################################################
 # The OpenTelemetry gateway.
 #
 # Everything our own software emits arrives here over OTLP — traces, and

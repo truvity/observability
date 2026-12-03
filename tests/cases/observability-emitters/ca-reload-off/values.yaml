@@ -1,0 +1,44 @@
+global:
+  cluster:
+    dnsDomain: cluster.example.
+
+# The same remote destination with a private CA as remote-single-destination,
+# with the CA watcher turned off (`caReload.enabled: false`): the pods render
+# as they did before the watcher existed, for an install whose pods are
+# restarted by something else when the CA Secret changes.
+tenancy:
+  cluster: example-remote
+  environment: production
+
+remote:
+  url: https://observability-write.example.private
+  tokenSecret: {name: example-write-token, key: token}
+  caSecret: {name: example-private-ca, key: ca.crt}
+  signals: [metrics, logs, traces]
+  name: central
+
+caReload:
+  enabled: false
+
+victoria-logs-collector:
+  extraVolumes:
+    - name: remote-write-tls
+      projected:
+        sources:
+          - secret:
+              name: example-private-ca
+              items: [{key: ca.crt, path: ca.crt}]
+          - secret:
+              name: example-write-token
+              items: [{key: token, path: token}]
+  extraVolumeMounts:
+    - name: remote-write-tls
+      mountPath: /etc/observability-emitters/tls
+      readOnly: true
+  remoteWrite:
+    - url: https://observability-write.example.private
+      tlsCAFile: /etc/observability-emitters/tls/ca.crt
+      bearerTokenFile: /etc/observability-emitters/tls/token
+      maxDiskUsagePerURL: 5GB
+  collector:
+    extraFields: '{"k8s.cluster.name":"example-remote","deployment.environment.name":"production"}'

@@ -211,6 +211,9 @@ func TestCloudwatchInsightsModeReplacesTheReceiverAndKeepsTheProcessors(t *testi
 
 	containers, ok := dig(sts, "spec", "template", "spec", "containers").([]any)
 	require.True(t, ok)
+	// The CA watcher (ca_reload_test.go) is beside them wherever a
+	// destination has a CA; it is not one of the reader's own containers.
+	containers = withoutCAReload(containers)
 	require.Len(t, containers, 2)
 
 	reader := containers[1].(map[string]any)
@@ -248,5 +251,5 @@ func TestCloudwatchFilterModeHasOneContainer(t *testing.T) {
 	})
 
 	containers, _ := dig(sts, "spec", "template", "spec", "containers").([]any)
-	assert.Len(t, containers, 1)
+	assert.Len(t, withoutCAReload(containers), 1)
 }

@@ -1290,6 +1290,76 @@ sharing a volume could ever disagree about what THAT volume holds.
 {{- end -}}
 
 {{/*
+Picking up a CA that changed on disk.
+
+A CA Secret mounted for a destination is refreshed in place by the kubelet,
+but the collector reads `tls.ca_file` once, when the exporter starts, and
+never again. `tls.reload_interval` does not help: in the collector's
+configtls it re-reads the client certificate and key (`cert_file`,
+`key_file`), not `ca_file`, and a client's root pool is built once. A
+pod-template checksum cannot help either, because this chart knows the
+Secret's NAME, not its content. So a collector started before the CA was
+rotated keeps verifying against the old one until something restarts it,
+and then every send fails with "certificate signed by unknown authority".
+
+The watcher below is that something. It is a second container in the same
+pod, sharing the PID namespace with the collector and mounting the same CA
+volumes. Every `caReload.interval` it hashes the CA files, and when the hash
+moved it sends the collector process SIGTERM: the collector drains and
+exits, the kubelet restarts that one container (the pod, its volume and its
+queue stay), and the new process reads the new CA. Nothing is restarted
+while the CA does not change.
+
+It renders only where it has something to watch: at least one destination
+with a `caSecret`, and `caReload.enabled`. Without a `caSecret` the output is
+byte for byte what it was.
+
+The process is found by its name, `otelcol-contrib`, which is what the
+`otlp.image` and `cloudwatchLogs.image` distribution calls its binary.
+*/}}
+{{- define "observability-emitters.otlp.caReloadActive" -}}
+{{- $root := . -}}
+{{- if $root.Values.caReload.enabled -}}
+{{- range $signal := (list "metrics" "logs" "traces") }}
+{{- range $d := (include "observability-emitters.effectiveOtlpDestinations" (dict "root" $root "signal" $signal) | fromYamlArray) }}
+{{- if $d.caSecret -}}true{{- end -}}
+{{- end }}
+{{- end }}
+{{- end -}}
+{{- end -}}
+
+{{- define "observability-emitters.otlp.caReloadContainer" -}}
+{{- $r := .Values.caReload -}}
+- name: ca-reload
+  image: {{ printf "%s:%s" $r.image.repository $r.image.tag | quote }}
+  {{- with $r.containerSecurityContext }}
+  securityContext:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  command:
+    - /bin/sh
+    - -c
+    - |
+      ca_hash() { cat /etc/observability-emitters/ca/*/ca.crt 2>/dev/null | sha256sum | cut -d' ' -f1; }
+      known=$(ca_hash)
+      while sleep {{ $r.interval | int }}; do
+        now=$(ca_hash)
+        [ "$now" = "$known" ] && continue
+        # The kubelet refreshes each Secret volume on its own; let the
+        # others land before acting, so one rotation is one restart.
+        sleep {{ $r.settle | int }}
+        now=$(ca_hash)
+        pid=$(pidof otelcol-contrib) || { echo "ca-reload: the CA changed but no otelcol-contrib process is visible; will retry"; continue; }
+        echo "ca-reload: the CA changed ($known -> $now); asking the collector to restart"
+        kill -TERM $pid && known=$now
+      done
+  resources:
+    {{- toYaml $r.resources | nindent 4 }}
+  volumeMounts:
+    {{- include "observability-emitters.otlp.caVolumeMounts" . | trim | nindent 4 }}
+{{- end -}}
+
+{{/*
 The node's identity, and only the labels asked for by name.
 
 `node` is the conventional name for it and the one every dashboard and

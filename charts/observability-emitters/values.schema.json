@@ -853,6 +853,27 @@
         }
       }
     },
+    "caReload": {
+      "type": "object",
+      "description": "The watcher that restarts a collector when a destination's CA changes on disk.",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "interval": { "type": "integer", "minimum": 1 },
+        "settle": { "type": "integer", "minimum": 0 },
+        "image": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["repository", "tag"],
+          "properties": {
+            "repository": { "type": "string", "minLength": 1 },
+            "tag": { "type": "string", "minLength": 1 }
+          }
+        },
+        "resources": { "$ref": "#/definitions/resources" },
+        "containerSecurityContext": { "type": "object" }
+      }
+    },
     "blackboxExporter": {
       "type": "object",
       "additionalProperties": false,

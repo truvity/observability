@@ -617,6 +617,7 @@ spec:
         observability-emitters/config-checksum: 09347bcb1592cc06b32321e1762a38adc4024da814a17c9417bfe1b746c46886
     spec:
       serviceAccountName: observability-emitters-gateway
+      shareProcessNamespace: true
       securityContext:
         fsGroup: 10001
         runAsGroup: 10001
@@ -678,6 +679,56 @@ spec:
             - name: queue
               mountPath: /var/lib/otelcol
             
+            - name: ca-metrics-zone-a
+              mountPath: /etc/observability-emitters/ca/metrics-zone-a
+              readOnly: true
+            - name: ca-metrics-zone-b
+              mountPath: /etc/observability-emitters/ca/metrics-zone-b
+              readOnly: true
+            - name: ca-logs-zone-a
+              mountPath: /etc/observability-emitters/ca/logs-zone-a
+              readOnly: true
+            - name: ca-logs-zone-b
+              mountPath: /etc/observability-emitters/ca/logs-zone-b
+              readOnly: true
+            - name: ca-traces-zone-a
+              mountPath: /etc/observability-emitters/ca/traces-zone-a
+              readOnly: true
+            - name: ca-traces-zone-b
+              mountPath: /etc/observability-emitters/ca/traces-zone-b
+              readOnly: true
+        - name: ca-reload
+          image: "busybox:1.37.0"
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+              - ALL
+            readOnlyRootFilesystem: true
+          command:
+            - /bin/sh
+            - -c
+            - |
+              ca_hash() { cat /etc/observability-emitters/ca/*/ca.crt 2>/dev/null | sha256sum | cut -d' ' -f1; }
+              known=$(ca_hash)
+              while sleep 60; do
+                now=$(ca_hash)
+                [ "$now" = "$known" ] && continue
+                # The kubelet refreshes each Secret volume on its own; let the
+                # others land before acting, so one rotation is one restart.
+                sleep 15
+                now=$(ca_hash)
+                pid=$(pidof otelcol-contrib) || { echo "ca-reload: the CA changed but no otelcol-contrib process is visible; will retry"; continue; }
+                echo "ca-reload: the CA changed ($known -> $now); asking the collector to restart"
+                kill -TERM $pid && known=$now
+              done
+          resources:
+            limits:
+              memory: 16Mi
+            requests:
+              cpu: 5m
+              memory: 16Mi
+          volumeMounts:
             - name: ca-metrics-zone-a
               mountPath: /etc/observability-emitters/ca/metrics-zone-a
               readOnly: true

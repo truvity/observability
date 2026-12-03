@@ -2377,6 +2377,18 @@ On the metrics exporters, `resource_constant_labels` promotes exactly the
 three keys from the resource onto every series; the exporter writes them
 with underscores, which is how they match the agent's labels.
 
+### `caReload` — restarting a collector when its CA changes
+
+The OTLP gateway and the CloudWatch reader are OpenTelemetry collectors, and a collector reads an exporter's `tls.ca_file` once, at start. When a destination's CA Secret is rotated the kubelet refreshes the mounted file, but the running process keeps the old pool and every send fails with `certificate signed by unknown authority` until the pod is restarted. `tls.reload_interval` does not help (it reloads the client certificate and key, not `ca_file`), and a pod-template checksum cannot, because the chart knows the Secret's name and not its content. A pod with at least one destination `caSecret` therefore gets a watcher container, `ca-reload`, that hashes the mounted CA files and sends the collector SIGTERM when the hash changes; the kubelet restarts that one container (the pod, its volume and its queue stay). A pod with no `caSecret` renders as before. The metrics agent (the operator mounts and re-reads `tlsConfig.ca.secret`) and the container-log agent (vlagent re-reads `tlsCAFile`) do not need it.
+
+| Value | Type | Default | What it does |
+|---|---|---|---|
+| `caReload.enabled` | bool | `true` | Render the watcher wherever a collector has a `caSecret`. Turn it off only if something else restarts the pods when the Secret changes. The pods then also lose `shareProcessNamespace`. |
+| `caReload.interval` | int (seconds) | `60` | Between hashes of the CA files. The kubelet refreshes a mounted Secret about once a minute, so less buys nothing. |
+| `caReload.settle` | int (seconds) | `15` | Wait after a change before acting, so every CA volume has landed and one rotation is one restart. |
+| `caReload.image` | `{repository, tag}` | `busybox:1.37.0` | Any image with `sh`, `sha256sum`, `cut`, `cat`, `pidof` and `kill`. The collector process must be named `otelcol-contrib`, as in the contrib distribution. |
+| `caReload.resources` / `.containerSecurityContext` | object | 5m CPU, 16Mi memory / restricted, read-only root | The watcher runs as the pod's own user, which is what lets it signal the collector. |
+
 ### `selfMonitor`
 
 | Value | Type | Default | What it does |
