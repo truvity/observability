@@ -1661,6 +1661,7 @@ bind the ServiceAccount to a role that may `logs:FilterLogEvents`,
 | `insights.image.repository` / `.tag`, `insights.resources` | `ghcr.io/truvity/observability/cwlogs-insights-reader` / chart appVersion | The reader container. |
 | `pollInterval`, `initialLookback`, `maxEventsPerRequest` | `1m`, `10m`, `1000` | Receiver settings (`maxEventsPerRequest` is the receiver's only); the lookback is the first start only. |
 | `serviceAccount.name` / `.annotations` | `<fullname>-cloudwatch` / `{}` | Name it explicitly when an IAM binding must match byte for byte. |
+| `podAnnotations` | `{}` | Annotations on the reader's pod template, merged with the chart's own `observability-emitters/config-checksum` (a colliding key fails the render). Same use as `otlp.podAnnotations`: put the checksum of the CA Secret here and the pod rolls when it changes. |
 | `image`, `resources`, `podSecurityContext`, `containerSecurityContext`, `nodeSelector`, `tolerations`, `queue`, `podMonitor` | as the gateway | Same shapes as `otlp.*`. |
 
 Fields written on each record: `eks.log.type` (`audit` or `authenticator`).
@@ -2349,6 +2350,7 @@ override any of the three.
 | `otlp.replicaCount` | int | `2` | Each replica owns a queue volume, which is why this is a StatefulSet. |
 | `otlp.resources` | object | 50m CPU request, no CPU limit / 1Gi | The gateway collector, per replica. Measured p95 under 5m. |
 | `otlp.nodeSelector` / `.tolerations` / `.podSecurityContext` / `.containerSecurityContext` | object / list / object / object | `{}` / `[]` / non-root 10001, `RuntimeDefault` seccomp / no escalation, drop `ALL` | The pod's placement and the `restricted` profile it runs under. |
+| `otlp.podAnnotations` | map of string to string | `{}` | Annotations on the gateway's POD TEMPLATE, merged with the chart's own `observability-emitters/config-checksum`; a change rolls the pods. The collector reads its CA file only at start (the OpenTelemetry `configtls` never re-reads a client `ca_file`, `reload_interval` or not), so a consumer that renders the CA Secret puts its checksum here and the pods roll when the CA changes. A key the chart owns (`observability-emitters/config-checksum`) fails the render. Values must be strings (the schema refuses anything else). `cloudwatchLogs.podAnnotations` is the same for the reader. |
 | `otlp.queue.size` | quantity | `10Gi` | One volume per replica, holding both the OTLP `sending_queue`s and the remote-write WAL. With N destinations per signal it holds 3N buffers, so size it for all of them (an HA pair: roughly double). **Required.** |
 | `otlp.queue.maxBatches` | int | `0` | Caps each OTLP exporter's own on-disk `sending_queue` (`queue_size`, in batches), so one stalled destination cannot use the room of the others. `0` leaves the collector's default and renders nothing. The remote-write WAL has no cap of its own: it is bounded by the volume. |
 | `otlp.queue.storageClassName` | string | `""` | |

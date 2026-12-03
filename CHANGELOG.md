@@ -4,6 +4,10 @@ Prose bullets, written for the consumer: what changes in the render, what
 must be done first, and whether a default moved. Newest first, one
 `## vX.Y.Z` heading per tag.
 
+## Unreleased
+
+- `observability-emitters` new `otlp.podAnnotations` and `cloudwatchLogs.podAnnotations` (maps of string to string, default `{}`): annotations added to the POD TEMPLATE of the gateway StatefulSet and of the CloudWatch reader StatefulSet, merged with the chart's own `observability-emitters/config-checksum`. Why: the collectors read their CA file only at start (the OpenTelemetry `configtls` never re-reads a client `ca_file`, even with `reload_interval`), so a consumer that changes the CA Secret has to roll the pods; a consumer that renders the Secret can put its checksum in these annotations and the pods roll with it. A key the chart owns (`observability-emitters/config-checksum`) fails the render, and the schema takes string values only. Unset, no render moves. New keys, refused by an older chart's schema: gate their use on the pin. Golden `observability-emitters/pod-annotations`, refusal fixtures `tests/invalid/observability-emitters/pod-annotations-*`, tests in `tests/pod_annotations_test.go`.
+
 ## v0.118.2
 
 - **Behaviour change** `platform-alerts` `BackupJobFailed` no longer fires for a failed Job that a later success has superseded when the successful Jobs themselves are already gone. A CronJob that keeps its failed Jobs and deletes its successful ones at once (`successfulJobsHistoryLimit: 0`, or a short `ttlSecondsAfterFinished` the failed Job outlives) left its one kept failure as the newest Job still there, so the alert fired until another run failed or the Job was deleted by hand. The newest Job now counts only when it was created no earlier than the CronJob's `kube_cronjob_status_last_successful_time`. A failure after the last success fires as before, and a CronJob with no recorded success is unchanged. No new keys. Every golden with `groups.backups` on moves by the added term. Rule tests in `tests/rules/platform-alerts/backups/`.

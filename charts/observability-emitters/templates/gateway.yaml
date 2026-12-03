@@ -185,7 +185,7 @@ spec:
         collector keeps the configuration it parsed at startup — a change
         that was applied, was synced, and did nothing.
         */}}
-        observability-emitters/config-checksum: {{ $config | sha256sum }}
+        {{- include "observability-emitters.podAnnotations" (dict "component" "otlp" "owned" (dict "observability-emitters/config-checksum" ($config | sha256sum)) "extra" .Values.otlp.podAnnotations) | nindent 8 }}
     spec:
       serviceAccountName: {{ $full }}
       {{- /*

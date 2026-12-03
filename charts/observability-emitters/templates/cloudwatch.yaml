@@ -68,7 +68,7 @@ spec:
       labels:
         {{- include "observability-emitters.cloudwatch.labels" . | nindent 8 }}
       annotations:
-        observability-emitters/config-checksum: {{ $config | sha256sum }}
+        {{- include "observability-emitters.podAnnotations" (dict "component" "cloudwatchLogs" "owned" (dict "observability-emitters/config-checksum" ($config | sha256sum)) "extra" $c.podAnnotations) | nindent 8 }}
     spec:
       serviceAccountName: {{ include "observability-emitters.cloudwatch.serviceAccountName" . }}
       securityContext:

@@ -844,6 +844,11 @@
         "podSecurityContext": { "type": "object" },
         "containerSecurityContext": { "type": "object" },
         "nodeSelector": { "type": "object" },
+        "podAnnotations": {
+          "type": "object",
+          "description": "Annotations added to the reader's pod template, merged with the chart's own. A key the chart owns fails the render.",
+          "additionalProperties": { "type": "string" }
+        },
         "tolerations": { "type": "array" },
         "queue": { "$ref": "#/definitions/queue" },
         "podMonitor": {
@@ -1076,6 +1081,13 @@
         },
         "nodeSelector": {
           "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "podAnnotations": {
+          "type": "object",
+          "description": "Annotations added to the gateway's pod template, merged with the chart's own. A key the chart owns fails the render.",
           "additionalProperties": {
             "type": "string"
           }
