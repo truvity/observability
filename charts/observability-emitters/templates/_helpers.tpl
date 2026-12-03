@@ -1634,3 +1634,23 @@ service:
       processors: [{{ if $keep }}filter/match, {{ end }}transform/audit, transform/authenticator, transform/tenancy, batch]
       exporters: [{{ range $i, $d := $effLogsDestinations }}{{ if $i }}, {{ end }}otlp_http/logs-{{ $d.name }}{{ end }}]
 {{- end -}}
+
+{{/*
+The annotations of a StatefulSet's pod template: the ones the chart owns,
+merged with the consumer's `<component>.podAnnotations`.
+
+Called with `component` (the values key, for the message), `owned` (a map
+of the chart's own annotations) and `extra` (the consumer's map, may be
+unset). A key in both fails the render: the chart's annotation exists so a
+configuration change rolls the pods, and letting a consumer overwrite it
+would turn that off without a word.
+*/}}
+{{- define "observability-emitters.podAnnotations" -}}
+{{- $owned := .owned -}}
+{{- range $k, $_ := (.extra | default dict) -}}
+{{- if hasKey $owned $k -}}
+{{- fail (printf "observability-emitters: `%s.podAnnotations` sets %q, which the chart owns. It carries the checksum of the rendered configuration so that a change to it rolls the pods; overriding it would let a configuration change land on disk while the running collector keeps the one it started with. Pick another key (for example your own `<your-domain>/ca-checksum`)." $.component $k) -}}
+{{- end -}}
+{{- end -}}
+{{- toYaml (merge (dict) $owned (.extra | default dict)) -}}
+{{- end -}}

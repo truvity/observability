@@ -1017,6 +1017,15 @@ otlp:
   # `metrics.spec` and the log agent through its own subchart, so this is
   # the third of three rather than a new idea.
   nodeSelector: {}
+  # -- Annotations added to the gateway's POD TEMPLATE, merged with the one
+  # the chart sets itself (`observability-emitters/config-checksum`). A
+  # change here rolls the pods. Why it exists: the collector reads a CA file
+  # only at start (the OpenTelemetry `configtls` never re-reads a client
+  # `ca_file`, `reload_interval` or not), so a Secret that changes under a
+  # running pod changes nothing until the pod restarts. A consumer that
+  # renders that Secret puts its checksum here and the pods roll with it.
+  # Values are strings. A key the chart owns fails the render.
+  podAnnotations: {}
   # -- Taints the gateway tolerates. NOT the log agent's blanket
   # `operator: Exists`: that one is a node agent and has to run everywhere,
   # while this is one replica per queue volume and should be placed
@@ -1372,6 +1381,12 @@ cloudwatchLogs:
       drop:
         - ALL
   nodeSelector: {}
+  # -- Annotations added to the reader's POD TEMPLATE, merged with the one
+  # the chart sets itself (`observability-emitters/config-checksum`). A
+  # change here rolls the pod; the reason and the use are those of
+  # `otlp.podAnnotations`. Values are strings. A key the chart owns fails
+  # the render.
+  podAnnotations: {}
   tolerations: []
   # -- The volume holding the read position and the on-disk send queue.
   queue:

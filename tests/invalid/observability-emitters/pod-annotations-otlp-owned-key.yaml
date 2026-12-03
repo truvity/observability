@@ -1,0 +1,55 @@
+# expect: `otlp.podAnnotations` sets "observability-emitters/config-checksum"
+global:
+  cluster:
+    dnsDomain: cluster.example.
+
+# Pod-template annotations on both StatefulSets (`otlp.podAnnotations`,
+# `cloudwatchLogs.podAnnotations`): a consumer that renders the CA Secret
+# puts its checksum here so a change rolls the pods, which read the CA file
+# only at start. They render next to the chart's own config-checksum.
+tenancy:
+  cluster: example-cluster
+  environment: production
+
+remote:
+  url: https://observability-write.example.private
+  tokenSecret: {name: example-write-token, key: token}
+  caSecret: {name: example-private-ca, key: ca.crt}
+  name: central
+
+otlp:
+  podAnnotations:
+    observability-emitters/config-checksum: "mine"
+    example.private/numeric: "12345"
+
+cloudwatchLogs:
+  enabled: true
+  podAnnotations:
+    example.private/ca-checksum: "0123456789abcdef"
+  region: eu-central-1
+  logGroup: /aws/eks/example-cluster/cluster
+  serviceAccount:
+    name: observability-cloudwatch
+
+victoria-logs-collector:
+  extraVolumes:
+    - name: remote-write-tls
+      projected:
+        sources:
+          - secret:
+              name: example-private-ca
+              items: [{key: ca.crt, path: ca.crt}]
+          - secret:
+              name: example-write-token
+              items: [{key: token, path: token}]
+  extraVolumeMounts:
+    - name: remote-write-tls
+      mountPath: /etc/observability-emitters/tls
+      readOnly: true
+  remoteWrite:
+    - url: https://observability-write.example.private
+      tlsCAFile: /etc/observability-emitters/tls/ca.crt
+      bearerTokenFile: /etc/observability-emitters/tls/token
+      maxDiskUsagePerURL: 5GB
+  collector:
+    extraFields: '{"k8s.cluster.name":"example-cluster","deployment.environment.name":"production"}'
