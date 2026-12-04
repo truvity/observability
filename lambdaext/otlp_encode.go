@@ -48,10 +48,13 @@ func floatAttr(k string, v float64) Attr {
 type LogRecord struct {
 	TimeUnixNano, ObservedTimeUnixNano uint64
 	Severity                           int32
-	Body                               string
-	Attrs                              []Attr
-	TraceID, SpanID                    []byte
-	Flags                              uint32
+	// SeverityText is the text the line gave (severity_text); empty, the
+	// short name of Severity is sent.
+	SeverityText    string
+	Body            string
+	Attrs           []Attr
+	TraceID, SpanID []byte
+	Flags           uint32
 }
 
 // severityText is the OTLP short name of a severity number.
@@ -65,8 +68,10 @@ func severityText(n int32) string {
 		return "WARN"
 	case n >= SeverityInfo:
 		return "INFO"
+	case n >= SeverityDebug:
+		return "DEBUG"
 	}
-	return "DEBUG"
+	return "TRACE"
 }
 
 // Wire types.
@@ -120,7 +125,11 @@ func appendRecord(b []byte, r *LogRecord) []byte {
 		m = binary.LittleEndian.AppendUint64(m, r.TimeUnixNano)
 	}
 	m = appendVarint(m, 2, uint64(r.Severity)) //nolint:gosec // positive constants
-	m = appendString(m, 3, severityText(r.Severity))
+	text := r.SeverityText
+	if text == "" {
+		text = severityText(r.Severity)
+	}
+	m = appendString(m, 3, text)
 	m = appendBytes(m, 5, appendString(nil, 1, r.Body)) // AnyValue{string_value}
 	for _, a := range r.Attrs {
 		m = appendAttr(m, 6, a)

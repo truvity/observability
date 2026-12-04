@@ -84,6 +84,11 @@ type field struct {
 	val any
 }
 
+// attrObject is the value of a top-level "attributes" member that is a JSON
+// object, its members in line order. Any other shape of that member is an
+// ordinary value.
+type attrObject []field
+
 // decodeObject parses raw as a single JSON object, numbers kept exact and
 // members in line order (a repeated key keeps its first place and its last
 // value). ok is false for anything else (text, an array, a scalar, trailing
@@ -101,6 +106,21 @@ func decodeObject(raw []byte) ([]field, bool) {
 	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
 		return nil, false
 	}
+	out, ok := readMembers(dec, true)
+	if !ok {
+		return nil, false
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return nil, false
+	}
+	return out, true
+}
+
+// readMembers reads the members of an object whose '{' dec has consumed, up
+// to and including its '}'. At the top level an "attributes" member that is
+// an object is read in order too (an attrObject), so the attributes it
+// contributes keep the line's order when the cap bites.
+func readMembers(dec *json.Decoder, top bool) ([]field, bool) {
 	var out []field
 	index := map[string]int{}
 	for dec.More() {
@@ -110,7 +130,15 @@ func decodeObject(raw []byte) ([]field, bool) {
 			return nil, false
 		}
 		var v any
-		if err = dec.Decode(&v); err != nil {
+		if top && key == "attributes" {
+			var raw json.RawMessage
+			if err = dec.Decode(&raw); err != nil {
+				return nil, false
+			}
+			if v, err = decodeValue(raw); err != nil {
+				return nil, false
+			}
+		} else if err = dec.Decode(&v); err != nil {
 			return nil, false
 		}
 		if i, dup := index[key]; dup {
@@ -123,10 +151,26 @@ func decodeObject(raw []byte) ([]field, bool) {
 	if tok, err := dec.Token(); err != nil || tok != json.Delim('}') {
 		return nil, false
 	}
-	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		return nil, false
-	}
 	return out, true
+}
+
+// decodeValue decodes one JSON value; an object becomes an attrObject.
+func decodeValue(raw json.RawMessage) (any, error) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if len(raw) > 0 && raw[0] == '{' { // a RawMessage is a trimmed, valid value
+		if _, err := dec.Token(); err != nil {
+			return nil, err
+		}
+		members, ok := readMembers(dec, false)
+		if !ok {
+			return nil, errors.New("bad object")
+		}
+		return attrObject(members), nil
+	}
+	var v any
+	err := dec.Decode(&v)
+	return v, err
 }
 
 // take returns the first of keys (in that order) whose member is a string
@@ -148,21 +192,36 @@ func take(obj []field, used map[string]bool, keys []string, ok func(string) bool
 var (
 	levelKeys = []string{"level", "severity", "Level"}
 	msgKeys   = []string{"msg", "message", "Message"}
-	timeKeys  = []string{"time", "timestamp", "ts"}
+	timeKeys  = []string{"timestamp", "time", "ts"}
 )
 
 // liftJSON maps a function log line that is a JSON object onto rec. rec's
 // observed time is the clock lifted timestamps are checked against.
 //
+// The line may use the OpenTelemetry log data model's names
+// (timestamp, severity_text, severity_number, body, attributes, trace_id,
+// span_id) or the legacy ones (level, msg, time). Where both name the same
+// thing the data-model name wins and the legacy key stays an attribute.
+//
 //   - trace_id (32 hex) and span_id (16 hex) become the record's trace
 //     context, when valid and not all zero; trace_flags (2 hex) sets the flags.
 //     The line is trusted for them: see the docs.
-//   - level (else severity, Level) sets the severity: a word (slog's offset
-//     forms such as ERROR+2 by their prefix) or a pino number (10..60).
-//   - msg (else message, Message) is the body.
-//   - time (else timestamp, ts), RFC 3339, is the record time when it is after
+//   - severity_number (an integer 1..24) is the severity number and
+//     severity_text its text, kept as written. With only the text, the number
+//     is its word as for level (INFO when it is no known word and no level
+//     gives one); with only the number, the text is the number's short name.
+//     Without either, level (else severity, Level) sets the severity: a word
+//     (slog's offset forms such as ERROR+2 by their prefix) or a pino number
+//     (10..60).
+//   - body is the record body: a string as it is, any other value as its JSON
+//     text. Without it, msg (else message, Message) is the body.
+//   - timestamp (else time, ts), RFC 3339, is the record time when it is after
 //     1970 and within maxLineAge before, maxLineAhead after, the observed
 //     time; otherwise the event's time stays and the text is log.time.
+//   - an attributes member that is a JSON object contributes its members as
+//     attributes, as the other keys below; one that is not an object stays an
+//     attribute itself. A member of it wins over a top-level key of the same
+//     name.
 //   - requestId is kept as log.attr.requestId (the extension sets requestId and
 //     faas.invocation_id itself, from the invocation, never from a line).
 //   - every other key is an attribute, in line order, at most maxLiftedAttrs;
@@ -170,7 +229,8 @@ var (
 //     long key or value is cut, nested values are JSON text, null is dropped.
 //
 // A key whose value has the wrong shape (a level that is no known severity, a
-// trace_id that is not hex) is not consumed: it stays an attribute.
+// trace_id that is not hex, a severity_number outside 1..24) is not consumed:
+// it stays an attribute.
 func liftJSON(rec *LogRecord, obj []field) {
 	used := map[string]bool{}
 	get := func(key string) any {
@@ -193,14 +253,41 @@ func liftJSON(rec *LogRecord, obj []field) {
 			used["trace_flags"] = true
 		}
 	}
-	if k, lv, ok := take(obj, used, levelKeys, func(s string) bool { _, known := severityOf(s); return known }); ok {
-		rec.Severity, _ = severityOf(lv)
-		used[k] = true
-	} else if k, n, ok := pinoLevel(obj, used); ok {
-		rec.Severity = n
-		used[k] = true
+	legacyLevel := func() {
+		if k, lv, ok := take(obj, used, levelKeys, func(s string) bool { _, known := severityOf(s); return known }); ok {
+			rec.Severity, _ = severityOf(lv)
+			used[k] = true
+		} else if k, n, ok := pinoLevel(obj, used); ok {
+			rec.Severity = n
+			used[k] = true
+		}
 	}
-	if k, m, ok := take(obj, used, msgKeys, func(string) bool { return true }); ok {
+	sn, snOK := severityNumber(get("severity_number"))
+	st, stOK := get("severity_text").(string)
+	stOK = stOK && st != ""
+	switch {
+	case snOK:
+		rec.Severity = sn
+		used["severity_number"] = true
+		if stOK {
+			rec.SeverityText, _ = cut(st, maxKeyLen)
+			used["severity_text"] = true
+		}
+	case stOK:
+		rec.SeverityText, _ = cut(st, maxKeyLen)
+		used["severity_text"] = true
+		if n, known := severityOf(st); known {
+			rec.Severity = n
+		} else {
+			legacyLevel()
+		}
+	default:
+		legacyLevel()
+	}
+	if b, ok := bodyText(get("body")); ok {
+		rec.Body, _ = cut(b, maxLineBytes)
+		used["body"] = true
+	} else if k, m, ok := take(obj, used, msgKeys, func(string) bool { return true }); ok {
 		rec.Body, _ = cut(m, maxLineBytes)
 		used[k] = true
 	}
@@ -214,14 +301,22 @@ func liftJSON(rec *LogRecord, obj []field) {
 			rec.Attrs = append(rec.Attrs, strAttr("log.time", capValue(ts, maxKeyLen)))
 		}
 	}
+	// The attributes object's members come in at its place in the line and
+	// win over a top-level key of the same name.
+	var nested attrObject
+	if ao, ok := get("attributes").(attrObject); ok {
+		nested = ao
+		used["attributes"] = true
+	}
+	shadowed := map[string]bool{}
+	for _, f := range nested {
+		shadowed[f.key] = true
+	}
 	n := 0
-	for _, f := range obj {
-		if used[f.key] {
-			continue
-		}
+	add := func(f field) bool {
 		if n >= maxLiftedAttrs {
 			rec.Attrs = append(rec.Attrs, strAttr("log.attrs_truncated", "true"))
-			break
+			return false
 		}
 		key := f.key
 		if reserved(key) || key == "requestId" {
@@ -232,6 +327,56 @@ func liftJSON(rec *LogRecord, obj []field) {
 			rec.Attrs = append(rec.Attrs, a)
 			n++
 		}
+		return true
+	}
+	for _, f := range obj {
+		if used[f.key] {
+			continue
+		}
+		if f.key == "attributes" || !shadowed[f.key] { // "attributes" here is not an object
+			if !add(f) {
+				return
+			}
+		}
+	}
+	for _, f := range nested {
+		if !add(f) {
+			return
+		}
+	}
+}
+
+// severityNumber reads an OpenTelemetry severity_number: an integer 1..24.
+func severityNumber(v any) (int32, bool) {
+	num, ok := v.(json.Number)
+	if !ok {
+		return 0, false
+	}
+	n, err := num.Int64()
+	if err != nil || n < 1 || n > 24 {
+		return 0, false
+	}
+	return int32(n), true //nolint:gosec // 1..24
+}
+
+// bodyText reads an OpenTelemetry body: a string as it is, any other value (but null)
+// as its JSON text.
+func bodyText(v any) (string, bool) {
+	switch x := v.(type) {
+	case nil:
+		return "", false
+	case string:
+		return x, true
+	case json.Number:
+		return x.String(), true
+	case bool:
+		return strconv.FormatBool(x), true
+	default:
+		b, err := json.Marshal(x)
+		if err != nil {
+			return "", false
+		}
+		return string(b), true
 	}
 }
 
