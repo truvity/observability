@@ -109,7 +109,7 @@ moment the environment may be frozen.
 | `platform.restoreStart` / `restoreRuntimeDone` / `restoreReport` | as above | `RESTORE_...` | `status`, `errorType`, `durationMs` |
 | `platform.logsDropped` | WARN | `LOGS_DROPPED Reason: <r>` | `droppedRecords`, `droppedBytes` |
 | `platform.telemetrySubscription` and other `platform.*` | INFO | the event name and status | `status` |
-| `function` (default on) | INFO, or the JSON line's `level` | the line, or its `msg`/`message` | the JSON line's other keys; `requestId` for Lambda JSON logs |
+| `function` (default on) | INFO, or the JSON line's `severity_text` / `severity_number` / `level` | the line, or its `body` / `msg` / `message` | the JSON line's `attributes` members and other keys; `requestId` for Lambda JSON logs |
 | `extension` (opt-in) | INFO | the line | |
 
 Every record has `event.name` (the event type above), `requestId` and
@@ -134,14 +134,22 @@ to CloudWatch Logs unless the function role's logging is denied there; the
 extension does not turn that off.
 
 **A function log line that is a JSON object is lifted**, whether the function
-logs text (a JSON line printed to stdout) or uses Lambda's JSON log format:
+logs text (a JSON line printed to stdout) or uses Lambda's JSON log format. Two
+sets of names are read. The OpenTelemetry log data model's: `timestamp`,
+`severity_text`, `severity_number`, `body`, `attributes`, `trace_id`, `span_id`.
+And the legacy ones, `level`, `msg` / `message` and `time`, which keep working.
+**When a line has both, the data-model name wins** and the shadowed legacy key stays
+an attribute. A key that is lifted is not also an attribute.
 
 | Key | Becomes |
 |---|---|
 | `trace_id` (32 hex) and `span_id` (16 hex) | the record's trace id and span id. Not all zero, else ignored. `trace_flags` (2 hex), when present, is the record's flags. |
-| `level`, else `severity`, `Level` | the severity: `trace`/`debug`, `info`, `warn`/`warning`, `error`, `fatal`/`critical`/`panic` in any case; slog's offset forms (`ERROR+2`, a minus offset on DEBUG) by the word before the offset; pino's numbers 10 and 20 (debug), 30, 40, 50, 60. Anything else stays an attribute and the severity is INFO. |
-| `msg`, else `message`, `Message` | the body (a value that is not a string leaves the whole line as the body) |
-| `time`, else `timestamp`, `ts` (RFC 3339) | the record's timestamp, when it is after 1970 and between 7 days before and 5 minutes after the moment the extension received the line. Otherwise the event's time stays and the text is the attribute `log.time`. |
+| `severity_number` (an integer 1..24), `severity_text` | the severity number and the severity text, the text as written. With only `severity_text`, the number is its word as for `level` below (INFO when it is no known word and `level` gives none); with only `severity_number`, the text is the number's short name (`TRACE` 1-4, `DEBUG` 5-8, `INFO`, `WARN`, `ERROR`, `FATAL`). A number outside 1..24, or not an integer, stays an attribute. |
+| `level`, else `severity`, `Level` | the severity, when the line has neither `severity_number` nor a `severity_text` that is a known word: `trace`/`debug`, `info`, `warn`/`warning`, `error`, `fatal`/`critical`/`panic` in any case; slog's offset forms (`ERROR+2`, a minus offset on DEBUG) by the word before the offset; pino's numbers 10 and 20 (debug), 30, 40, 50, 60. Anything else stays an attribute and the severity is INFO. |
+| `body` | the body: a string as it is, any other value (a number, a boolean, an object, an array) as its JSON text; `null` is ignored. |
+| `msg`, else `message`, `Message` | the body, when the line has no `body` (a value that is not a string leaves the whole line as the body) |
+| `timestamp`, else `time`, `ts` (RFC 3339) | the record's timestamp, when it is after 1970 and between 7 days before and 5 minutes after the moment the extension received the line. Otherwise the event's time stays and the text is the attribute `log.time`. |
+| `attributes` (an object) | its members become attributes, as the keys below do: the same caps, cuts and renaming, at its place in the line's order. A member wins over a top-level key of the same name. An `attributes` that is not an object stays one attribute. |
 | `requestId` | the attribute `log.attr.requestId`. The `requestId` and `faas.invocation_id` of a function record come from the invocation in flight (`platform.start`), never from the line, and only when the line names no request or that one. |
 | any other key | an attribute, **in line order**: strings, integers and floats as such (a number beyond float64 as its digits), booleans as `"true"`/`"false"`, objects and arrays as JSON text, `null` dropped. At most 64 per line; when the cap bites `log.attrs_truncated=true`. A key is cut at 128 bytes, a value at 4 KiB (a cut value ends in `...[truncated]`). A repeated key keeps its last value. |
 
@@ -149,13 +157,13 @@ A key in a namespace the extension owns (`event.name`, `service.`, `cloud.`, `fa
 
 **Size limits.** A line longer than 64 KiB is not parsed: its first 64 KiB is the body and the record has `log.truncated=true`, as has any text line cut to that size. Invalid UTF8 is replaced by U+FFFD (a protobuf string must be valid UTF8, or the whole export would be refused). The export queue is bounded by records and by bytes (`OTLP_LAMBDA_TELEMETRY_BUFFER_QUEUE_BYTES`, 4 MiB by default, an estimate of the records' size): beyond either, the oldest are dropped and the next export starts with the WARN record that counts them.
 
-With no `msg`/`message` the whole line is the body. A line that is not a JSON object is forwarded as its text. **X-Ray is the fallback for the trace
+With no `body` and no `msg`/`message` the whole line is the body. A line that is not a JSON object is forwarded as its text. **X-Ray is the fallback for the trace
 context:** a function log line with no valid `trace_id` takes the X-Ray trace of
 the invocation the platform last announced (`platform.start`), unless the line
 names a different `requestId`; after `platform.runtimeDone` a line takes none.
 A `trace_id` in the line always wins.
 
-**What a line is trusted for.** The function writes its own log lines, so the extension takes `trace_id`, `span_id`, the severity and (inside the window above) the timestamp as the line says: a function can link its logs to an unrelated trace, or label an error as INFO. That is the same authority the function already has over its own SDK's telemetry. Nothing a line says can set the resource, `event.name` or the invocation id.
+**What a line is trusted for.** The function writes its own log lines, so the extension takes `trace_id`, `span_id`, the severity (number and text) and (inside the window above) the timestamp as the line says: a function can link its logs to an unrelated trace, or label an error as INFO. That is the same authority the function already has over its own SDK's telemetry. Nothing a line says can set the resource, `event.name` or the invocation id.
 
 The queue is bounded in memory (`OTLP_LAMBDA_TELEMETRY_BUFFER_QUEUE_ITEMS`,
 5000 records, a few MB at most). If exports cannot keep up, the **oldest**

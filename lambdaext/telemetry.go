@@ -210,7 +210,7 @@ func (t *Telemetry) init() {
 
 // recordSize estimates what a record holds in memory, for the byte budget.
 func recordSize(r *LogRecord) int {
-	n := 96 + len(r.Body) + len(r.TraceID) + len(r.SpanID)
+	n := 96 + len(r.Body) + len(r.SeverityText) + len(r.TraceID) + len(r.SpanID)
 	for _, a := range r.Attrs {
 		n += 32 + len(a.Key) + len(a.Str)
 	}
