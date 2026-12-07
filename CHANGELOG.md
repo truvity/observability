@@ -4,6 +4,10 @@ Prose bullets, written for the consumer: what changes in the render, what
 must be done first, and whether a default moved. Newest first, one
 `## vX.Y.Z` heading per tag.
 
+## v0.118.4
+
+- Dependency updates.
+
 ## v0.118.3
 
 - **Behaviour change** (otlp-lambda extension) a function log line that is a JSON object in the OpenTelemetry log data model's names (`timestamp`, `severity_text`, `severity_number`, `body`, `attributes`, `trace_id`, `span_id`) is now lifted like the legacy `level` / `msg` / `time` line. Before, only `level`, `msg` and `time` were read, so a line in the data model's names arrived as INFO with the whole JSON line as the body and `severity_text`, `body` and `attributes` as plain attributes. Now `severity_number` (an integer 1..24) is the severity number and `severity_text` the severity text as written (with only one of the two, the other is derived as `level` is: the text's word gives the number, the number's short name gives the text); `body` is the record body (a string as it is, any other value as its JSON text); the members of an `attributes` object are attributes (a member wins over a top-level key of the same name, and the usual caps, cuts and `log.attr.` renaming apply); the mapped keys are no longer also attributes. `timestamp` now wins over `time` when a line has both. `level`, `msg` / `message` and `time` work as before; when a line has both styles the data-model name wins and the shadowed legacy key stays an attribute. A line in the legacy names alone, and a line that is not JSON, map exactly as before. No new keys. docs/integrations/aws-lambda.md, "A function log line that is a JSON object is lifted".
