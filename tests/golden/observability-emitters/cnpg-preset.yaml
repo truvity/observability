@@ -289,6 +289,7 @@ data:
             phase: [status, phase]
           metrics:
             - name: cnpg_cluster_status_condition
+              errorLogV: 5
               help: >-
                 CloudNativePG Cluster status condition, from
                 status.conditions: 1 if the condition's own status is True,
@@ -311,6 +312,7 @@ data:
                 gauge:
                   path: [spec, instances]
             - name: cnpg_cluster_ready_instances
+              errorLogV: 5
               help: >-
                 CloudNativePG Cluster instances the operator counts as ready,
                 from status.readyInstances (absent while the field is unset,

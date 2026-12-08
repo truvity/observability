@@ -85,6 +85,24 @@ watches whenever customResourceState is on). kube-state-metrics adds
 to every series itself; `namespace` and `name` are the object's. No
 `reason` or `message` label: ACK writes free text there.
 
+`errorLogV: 5` on the metrics that read `status` (kargo_stage_condition,
+kargo_promotion_phase, nodeclaim_status_condition,
+cnpg_cluster_status_condition, cnpg_cluster_ready_instances): an object
+whose `status` is not written yet (a Promotion or Stage just created, a
+NodeClaim before its conditions, a CloudNativePG Cluster in its first
+seconds) makes kube-state-metrics log "got nil while resolving path" at
+ERROR for that one object and skip
+only that object's series for that metric. `errorLogV` (kube-state-metrics
+2.19.1, pkg/customresourcestate/config.go `Generator.ErrorLogV`, docs/
+metrics/extend/customresourcestate-metrics.md "Logging") makes the path error
+log through `klog.V(5)`, which kube-state-metrics prints only at `--v=5` or
+above (the chart sets no `--v`, default 0). It does NOT touch the value: no
+`nilIsZero`, so a Cluster without `status.readyInstances` still exports no
+`cnpg_cluster_ready_instances` series rather than a 0 that the replica alert
+would read as "no replica ready". The series of every object that has the
+status are unchanged. Raise kube-state-metrics' verbosity to see the lines
+again.
+
 `metricNamePrefix: ""` on all of them, explicit: unset, kube-state-metrics'
 own default prefixes every name with `kube_customresource_`; the empty
 string is what yields the plain names `charts/platform-alerts`'
@@ -115,6 +133,7 @@ data:
             stage: [metadata, name]
           metrics:
             - name: kargo_stage_condition
+              errorLogV: 5
               help: >-
                 Kargo Stage status condition, from status.conditions: 1
                 if the condition's own status is True, 0 if False or
@@ -137,6 +156,7 @@ data:
             stage: [spec, stage]
           metrics:
             - name: kargo_promotion_phase
+              errorLogV: 5
               help: >-
                 Kargo Promotion phase, from status.phase, as a StateSet:
                 1 for the Promotion's current phase, 0 for the other
@@ -162,6 +182,7 @@ data:
             nodepool: [metadata, labels, karpenter.sh/nodepool]
           metrics:
             - name: nodeclaim_status_condition
+              errorLogV: 5
               help: >-
                 Karpenter NodeClaim status condition, from
                 status.conditions: 1 if the condition's own status is True,
@@ -187,6 +208,7 @@ data:
             phase: [status, phase]
           metrics:
             - name: cnpg_cluster_status_condition
+              errorLogV: 5
               help: >-
                 CloudNativePG Cluster status condition, from
                 status.conditions: 1 if the condition's own status is True,
@@ -209,6 +231,7 @@ data:
                 gauge:
                   path: [spec, instances]
             - name: cnpg_cluster_ready_instances
+              errorLogV: 5
               help: >-
                 CloudNativePG Cluster instances the operator counts as ready,
                 from status.readyInstances (absent while the field is unset,

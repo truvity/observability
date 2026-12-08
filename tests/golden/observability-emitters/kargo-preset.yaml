@@ -288,6 +288,7 @@ data:
             stage: [metadata, name]
           metrics:
             - name: kargo_stage_condition
+              errorLogV: 5
               help: >-
                 Kargo Stage status condition, from status.conditions: 1
                 if the condition's own status is True, 0 if False or
@@ -310,6 +311,7 @@ data:
             stage: [spec, stage]
           metrics:
             - name: kargo_promotion_phase
+              errorLogV: 5
               help: >-
                 Kargo Promotion phase, from status.phase, as a StateSet:
                 1 for the Promotion's current phase, 0 for the other

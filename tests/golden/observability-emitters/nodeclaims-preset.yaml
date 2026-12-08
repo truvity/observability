@@ -288,6 +288,7 @@ data:
             nodepool: [metadata, labels, karpenter.sh/nodepool]
           metrics:
             - name: nodeclaim_status_condition
+              errorLogV: 5
               help: >-
                 Karpenter NodeClaim status condition, from
                 status.conditions: 1 if the condition's own status is True,
