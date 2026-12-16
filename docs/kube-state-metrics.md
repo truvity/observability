@@ -67,7 +67,7 @@ also not a thing to default on quietly.
 ## The collector allow-list: a deliberate trim
 
 Upstream's own default (`kube-state-metrics/values.yaml`) is 28 resource
-kinds. This chart ships eleven:
+kinds. This chart ships twelve:
 
 | Kind | Why it is in |
 |---|---|
@@ -78,10 +78,11 @@ kinds. This chart ships eleven:
 | `deployments`, `replicasets`, `statefulsets`, `daemonsets` | The standard "is a rollout stuck" surface: desired vs. ready/updated replicas, one series family per controller kind. |
 | `namespaces` | `kube_namespace_status_phase` — a namespace stuck `Terminating`. One series per namespace; cheap. |
 | `horizontalpodautoscalers` | Autoscaling headroom, the same shape as the rollout kinds above. |
+| `networkpolicies` | `kube_networkpolicy_labels` — a fleet's rule that every namespace carries its baseline NetworkPolicy, by name, so a namespace created outside the fleet's own render (by hand, by another tool) is seen. One series family per policy; cheap. |
 
 Left **out**, relative to upstream's default — each one a real object
 read denied, not a metric dropped after collection: `secrets`,
-`configmaps`, `endpointslices`, `leases`, `networkpolicies`,
+`configmaps`, `endpointslices`, `leases`,
 `storageclasses`, `validatingwebhookconfigurations`,
 `mutatingwebhookconfigurations`, `volumeattachments`,
 `resourcequotas`, `poddisruptionbudgets`, `replicationcontrollers`,
@@ -136,7 +137,7 @@ left alone; nothing else in the same measurement pointed at a
 kube-state-metrics series this chart ships as safe to drop without
 risking `charts/platform-alerts`' `groups.kargo` (`kargo_stage_condition`
 / `kargo_promotion_phase`, both `customResourceState` output, not a
-`collectors` kind) or any rule reading the eleven kinds' own metrics
+`collectors` kind) or any rule reading the twelve kinds' own metrics
 listed above. A future collector or label trim on this emitter's own
 series is still open — this section records that the review happened
 and found nothing to change, not that there is nothing left to find.

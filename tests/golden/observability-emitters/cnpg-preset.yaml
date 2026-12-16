@@ -390,6 +390,11 @@ rules:
   - namespaces
   verbs: ["list", "watch"]
 
+- apiGroups: ["networking.k8s.io"]
+  resources:
+  - networkpolicies
+  verbs: ["list", "watch"]
+
 - apiGroups: [""]
   resources:
   - nodes
@@ -816,7 +821,7 @@ spec:
       - name: kube-state-metrics
         args:
         - --port=8080
-        - --resources=cronjobs,jobs,pods,nodes,deployments,replicasets,statefulsets,daemonsets,namespaces,persistentvolumeclaims,horizontalpodautoscalers
+        - --resources=cronjobs,jobs,pods,nodes,deployments,replicasets,statefulsets,daemonsets,namespaces,persistentvolumeclaims,horizontalpodautoscalers,networkpolicies
         - --custom-resource-state-config-file=/etc/customresourcestate/config.yaml
         volumeMounts:
         - name: customresourcestate-config

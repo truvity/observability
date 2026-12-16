@@ -1712,11 +1712,16 @@ kube-state-metrics:
   #                           surface (desired vs. ready/updated replicas,
   #                           a namespace stuck Terminating), one series
   #                           family per object, cheap relative to `pods`.
+  #   networkpolicies       - a fleet's own "every namespace carries its
+  #                           baseline NetworkPolicy" rule reads
+  #                           kube_networkpolicy_labels by policy name, so a
+  #                           namespace created outside the fleet's own
+  #                           render shows up. One series family per policy.
   #
   # Left OUT relative to upstream's default, and each one is a real
   # object read denied, not a metric dropped after collection:
   # certificatesigningrequests, configmaps, endpointslices, ingresses,
-  # leases, limitranges, mutatingwebhookconfigurations, networkpolicies,
+  # leases, limitranges, mutatingwebhookconfigurations,
   # poddisruptionbudgets, replicationcontrollers, resourcequotas, secrets,
   # services, storageclasses, validatingwebhookconfigurations,
   # volumeattachments. Nothing in this repository reads their series
@@ -1742,6 +1747,7 @@ kube-state-metrics:
     - namespaces
     - persistentvolumeclaims
     - horizontalpodautoscalers
+    - networkpolicies
   # -- Both empty, upstream's own default, and REFUSED to hold `*` for
   # any resource: kube-state-metrics' per-label-set series shape means an
   # allow-list of every label multiplies series by every distinct value
