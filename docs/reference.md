@@ -2406,7 +2406,7 @@ row below is read back and refused by this chart rather than duplicated.
 
 | Value | Default | What it does |
 |---|---|---|
-| `…collectors[]` | a trimmed eleven, not upstream's 28 | Which object kinds it reads and exports — see docs/kube-state-metrics.md for the list and why each one is in or out. Each kind is both an RBAC read grant and a cardinality line item. |
+| `…collectors[]` | a trimmed twelve, not upstream's 28 | Which object kinds it reads and exports — see docs/kube-state-metrics.md for the list and why each one is in or out. Each kind is both an RBAC read grant and a cardinality line item. |
 | `…namespaces` | `""` | **Refused non-empty.** This is one kube-state-metrics for the whole cluster; a namespace filter makes it silently under-read everything else. |
 | `…rbac.useClusterRole` | `true` | **Refused false.** A Role reads only its own namespace, silently. |
 | `…rbac.create` | `true` | **Refused false with no `useExistingRole` named** — every List call 403s, silently, per kind. |
