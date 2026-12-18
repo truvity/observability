@@ -90,10 +90,10 @@ spec:
   `vmalert.replicaCount` (default 1) applies to the METRICS alerters (the
   primary, and its peer under `ha`): the one the proxy's `/api/v1/alerts`
   route and the status box's deadman read, so a single pod there is a
-  single point of failure for both (INF-2680: a lone pod with no budget
+  single point of failure for both (a lone pod with no budget
   was the only backend of that route). `vmalert.logs.replicaCount` (default
   1) is the logs alerter's own, and each remote evaluator has its own
-  `replicaCount` (INF-2583).
+  `replicaCount`.
 
   Running several identically configured vmalerts is the documented HA
   shape (docs.victoriametrics.com/victoriametrics/vmalert/#ha-vmalert,
@@ -283,7 +283,7 @@ are read from, and a restarted evaluator restores its `for:` timers.
 No peer twin, also under `ha`: a pair exists so the loss of one STORE does
 not stop evaluation, and an evaluator reads one remote store that is its
 only source of truth; a twin would read the same store and add nothing.
-One replica by default. An entry's `replicaCount` above 1 (INF-2583) runs
+One replica by default. An entry's `replicaCount` above 1 runs
 identical replicas of the same evaluator, which survive a node move: they
 read the same remote store, write the same `ALERTS` series (the store
 deduplicates identical samples) and notify the same Alertmanager, which

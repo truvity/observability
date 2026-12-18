@@ -1,4 +1,4 @@
-# Two replicas of every vmalert (INF-2680, INF-2583): `vmalert.replicaCount: 2`
+# Two replicas of every vmalert: `vmalert.replicaCount: 2`
 # renders the metrics VMAlert with two replicas, a PodDisruptionBudget
 # (`maxUnavailable: 1`) and preferred hostname anti-affinity against its own
 # pods. `vmalert.logs.replicaCount: 2` and a remote evaluator's

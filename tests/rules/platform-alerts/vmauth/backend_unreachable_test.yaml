@@ -1,24 +1,23 @@
-# VMAuthBackendUnreachable (INF-2680, 2026-12-18 kernel cluster): one vmauth
-# pod could not dial vmalert (its SYNs were dropped), so callers that landed
-# on it hung until THEY gave up. vmauth answered nothing and counted no
-# backend error; the one series that moved was
-# `vmauth_backend_dial_errors_total` on that pod (21 by the end of the
-# incident, 0 to 3 on its siblings, measured in the kernel store).
+# VMAuthBackendUnreachable: one vmauth pod could not dial vmalert (its SYNs
+# were dropped), so callers that landed on it hung until THEY gave up. vmauth
+# answered nothing and counted no backend error; the one series that moved
+# was `vmauth_backend_dial_errors_total` on that pod (a couple of dozen by
+# the end of such an incident, none to a few on its siblings).
 rule_files:
 - rules.yaml
 evaluation_interval: 1m
 tests:
-- name: 'INF-2680 reproducer: the blackholed pod dials fail every ~10m while its siblings are quiet, only that pod fires'
+- name: 'reproducer: the blackholed pod dials fail every ~10m while its siblings are quiet, only that pod fires'
   interval: 1m
   input_series:
   # The bad pod: 0 for 10m, then one more error every 10m.
-  - series: vmauth_backend_dial_errors_total{k8s_cluster_name="kernel",namespace="observability",pod="vmauth-826js"}
+  - series: vmauth_backend_dial_errors_total{k8s_cluster_name="cluster-a",namespace="observability",pod="vmauth-826js"}
     values: 0x9 1x10 2x10 3x10 4x40
   # A clean sibling.
-  - series: vmauth_backend_dial_errors_total{k8s_cluster_name="kernel",namespace="observability",pod="vmauth-p4lvc"}
+  - series: vmauth_backend_dial_errors_total{k8s_cluster_name="cluster-a",namespace="observability",pod="vmauth-p4lvc"}
     values: 0x69
   # A sibling that saw ONE refused dial (a backend restarting): not enough.
-  - series: vmauth_backend_dial_errors_total{k8s_cluster_name="kernel",namespace="observability",pod="vmauth-scnlk"}
+  - series: vmauth_backend_dial_errors_total{k8s_cluster_name="cluster-a",namespace="observability",pod="vmauth-scnlk"}
     values: 0x20 1x49
   alert_rule_test:
   # One error so far (at 10m): not more than 1, silent.
@@ -32,7 +31,7 @@ tests:
     exp_alerts:
     - exp_labels:
         severity: warning
-        k8s_cluster_name: kernel
+        k8s_cluster_name: cluster-a
         namespace: observability
         k8s_namespace_name: observability
         pod: vmauth-826js
@@ -42,9 +41,9 @@ tests:
 - name: 'healthy: three old errors that left the window, and a single refused dial, stay silent'
   interval: 1m
   input_series:
-  - series: vmauth_backend_dial_errors_total{k8s_cluster_name="kernel",namespace="observability",pod="vmauth-p4lvc"}
+  - series: vmauth_backend_dial_errors_total{k8s_cluster_name="cluster-a",namespace="observability",pod="vmauth-p4lvc"}
     values: 0 3x68
-  - series: vmauth_backend_dial_errors_total{k8s_cluster_name="kernel",namespace="observability",pod="vmauth-scnlk"}
+  - series: vmauth_backend_dial_errors_total{k8s_cluster_name="cluster-a",namespace="observability",pod="vmauth-scnlk"}
     values: 0x20 1x49
   alert_rule_test:
   - eval_time: 50m

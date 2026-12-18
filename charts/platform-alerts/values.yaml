@@ -1409,7 +1409,7 @@ groups:
     # `pendingPods.keepClusterLabel`).
     keepClusterLabel: false
 
-  # The authorising proxy's own backend dials, per vmauth pod (INF-2680).
+  # The authorising proxy's own backend dials, per vmauth pod.
   #
   # Off by default: it reads vmauth's own `/metrics`, which only an install
   # that scrapes the proxy has. One series, read off a live store scraping
