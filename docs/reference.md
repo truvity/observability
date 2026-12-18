@@ -706,7 +706,7 @@ install that scrapes the proxy. vmauth's backend dial timeout is a fixed 30s
 (not a flag in v1.152.0) and a caller's timeout is shorter, so a pod whose
 connections to a backend are silently dropped answers nothing, marks no
 backend broken and counts no backend error; the dials a caller gave up on
-are counted here, on that pod alone (INF-2680).
+are counted here, on that pod alone.
 
 | Value | Type | Default | What it does |
 |---|---|---|---|

@@ -15,7 +15,7 @@ spec:
     - name: platform-alerts.vmauth
       interval: 1m
       rules:
-        # One vmauth pod cannot open connections to its backends (INF-2680).
+        # One vmauth pod cannot open connections to its backends.
         #
         # `vmauth_backend_dial_errors_total` is vmauth's own count of
         # backend dials that failed, including one the CALLER abandoned

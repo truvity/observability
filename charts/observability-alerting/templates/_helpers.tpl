@@ -520,8 +520,8 @@ capabilities:
 {{- end -}}
 
 {{/*
-The budget and the spread of a vmalert that runs more than one replica
-(INF-2680, INF-2583): `podDisruptionBudget` and `affinity` of a VMAlert
+The budget and the spread of a vmalert that runs more than one replica:
+`podDisruptionBudget` and `affinity` of a VMAlert
 spec. A budget so a node drain or a consolidation takes one replica at a
 time, and a preferred spread over nodes so no two sit on the one node a
 drain empties. Called only above one replica: `maxUnavailable: 1` on a lone
