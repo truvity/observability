@@ -4,7 +4,7 @@ Prose bullets, written for the consumer: what changes in the render, what
 must be done first, and whether a default moved. Newest first, one
 `## vX.Y.Z` heading per tag.
 
-## Unreleased
+## v0.119.1
 
 - `observability-stack` and `observability-alerting`: new `vmalert.replicaCount` (default `1`, no render change at the default): replicas of the METRICS alerter and of its `ha` peer. Above 1 the metrics VMAlert also gets `podDisruptionBudget: {maxUnavailable: 1}` and preferred hostname anti-affinity against its own pods; the logs alerter and the remote evaluators have their own settings (next bullet). Why: that one pod is the only backend of the proxy's `/api/v1/alerts` route and of the status box's deadman, with no budget, so a consolidation or a lost path to it paged with no named cause. Identical replicas are vmalert's documented HA shape (Alertmanager deduplicates the notifications; the store's `-dedup.minScrapeInterval` equals `interval`, which is what that section asks for).
 - `observability-stack` and `observability-alerting`: new `vmalert.logs.replicaCount` and `vmalert.remoteEvaluators[].replicaCount` (both default `1`, no render change at the default): the logs alerter and each remote evaluator get the same budget and hostname spread above 1 as `vmalert.replicaCount` (the spread names that VMAlert's own pods). Identical replicas notify the same Alertmanager, which deduplicates alerts with the same labels (both send to it, so the logs and remote alerters dedup exactly as the metrics one does), and write the same `ALERTS`/`ALERTS_FOR_STATE` series to the metrics store, which deduplicates identical samples. A remote evaluator stays without a peer twin under `ha`.
