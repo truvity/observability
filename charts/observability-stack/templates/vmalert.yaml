@@ -88,12 +88,13 @@ metadata:
     observability.rule-type: {{ ternary "vlogs" "prometheus" $isLogs }}
 spec:
   {{- /*
-  `vmalert.replicaCount` (default 1) applies to the METRICS alerters only
-  (the primary, and its peer under `ha`): the one the proxy's
-  `/api/v1/alerts` route and the status box's deadman read, so a single
-  pod there is a single point of failure for both (INF-2680: a lone pod
-  with no budget was the only backend of that route). The logs alerter
-  and the remote evaluators stay at one.
+  `vmalert.replicaCount` (default 1) applies to the METRICS alerters (the
+  primary, and its peer under `ha`): the one the proxy's `/api/v1/alerts`
+  route and the status box's deadman read, so a single pod there is a
+  single point of failure for both (INF-2680: a lone pod with no budget
+  was the only backend of that route). `vmalert.logs.replicaCount` (default
+  1) is the logs alerter's own, and each remote evaluator has its own
+  `replicaCount` (INF-2583).
 
   Running several identically configured vmalerts is the documented HA
   shape (docs.victoriametrics.com/victoriametrics/vmalert/#ha-vmalert,
@@ -102,30 +103,14 @@ spec:
   with identical labels. The store already deduplicates their output:
   `-dedup.minScrapeInterval` equals the evaluation interval (`interval`,
   see its comment), which is the setting that section asks for. No
-  `replica` external label is added, for the reason given above.
+  `replica` external label is added, for the reason given above. The logs
+  alerter and a remote evaluator notify the same Alertmanager, so they
+  dedup the same way.
   */}}
-  {{- $replicas := ternary 1 (int $root.Values.vmalert.replicaCount) $isLogs }}
+  {{- $replicas := ternary (int $root.Values.vmalert.logs.replicaCount) (int $root.Values.vmalert.replicaCount) $isLogs }}
   replicaCount: {{ $replicas }}
   {{- if gt $replicas 1 }}
-  {{- /*
-  A budget so a node drain or a consolidation takes one at a time, and a
-  preferred spread over nodes so both are not on the one node a drain
-  empties. Rendered only above one replica: `maxUnavailable: 1` on a lone
-  pod would protect nothing, and `minAvailable: 1` on it would block every
-  drain of its node. The operator labels its pods with the CR's own name.
-  */}}
-  podDisruptionBudget:
-    maxUnavailable: 1
-  affinity:
-    podAntiAffinity:
-      preferredDuringSchedulingIgnoredDuringExecution:
-        - weight: 100
-          podAffinityTerm:
-            topologyKey: kubernetes.io/hostname
-            labelSelector:
-              matchLabels:
-                app.kubernetes.io/name: vmalert
-                app.kubernetes.io/instance: {{ printf "%s-%s" $fullname $kind }}{{ if $isPeer }}-peer{{ end }}
+  {{- include "observability-stack.vmalert.spread" (dict "instance" (printf "%s-%s%s" $fullname $kind (ternary "-peer" "" $isPeer))) | nindent 2 }}
   {{- end }}
   {{- if or $ha $ownerFill }}
   podMetadata:
@@ -297,11 +282,17 @@ apply unchanged. remoteWrite and remoteRead are the LOCAL store, like the
 main alerter's: `ALERTS`/`ALERTS_FOR_STATE` are written where the alerts
 are read from, and a restarted evaluator restores its `for:` timers.
 
-Single replica, no peer twin, also under `ha`: a pair exists so the loss of
-one STORE does not stop evaluation, and an evaluator reads one remote store
-that is its only source of truth; a twin would read the same store, notify
-the same Alertmanager twice and add nothing. The pod is rescheduled like the
-main alerter's and restores state from the local store.
+No peer twin, also under `ha`: a pair exists so the loss of one STORE does
+not stop evaluation, and an evaluator reads one remote store that is its
+only source of truth; a twin would read the same store and add nothing.
+One replica by default. An entry's `replicaCount` above 1 (INF-2583) runs
+identical replicas of the same evaluator, which survive a node move: they
+read the same remote store, write the same `ALERTS` series (the store
+deduplicates identical samples) and notify the same Alertmanager, which
+deduplicates alerts with the same labels, with a PodDisruptionBudget and a
+preferred hostname spread (`observability-stack.vmalert.spread`). A lone
+pod is rescheduled like the main alerter's and restores state from the
+local store.
 */ -}}
 {{- if and $observabilityStackEffective.vmalert .Values.vmalert.remoteEvaluators }}
 {{- $root := . }}
@@ -319,7 +310,11 @@ metadata:
     observability.rule-type: prometheus
     observability.truvity.io/evaluator: {{ $ev.name }}
 spec:
-  replicaCount: 1
+  {{- $evReplicas := int ($ev.replicaCount | default 1) }}
+  replicaCount: {{ $evReplicas }}
+  {{- if gt $evReplicas 1 }}
+  {{- include "observability-stack.vmalert.spread" (dict "instance" (printf "%s-remote-%s" $fullname $ev.name)) | nindent 2 }}
+  {{- end }}
   evaluationInterval: {{ $ev.evaluationInterval | default $root.Values.interval }}
   securityContext:
     {{- include "observability-stack.restrictedSecurityContext" $root | nindent 4 }}

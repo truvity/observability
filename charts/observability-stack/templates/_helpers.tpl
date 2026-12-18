@@ -600,6 +600,32 @@ capabilities:
 {{- end -}}
 
 {{/*
+The budget and the spread of a vmalert that runs more than one replica
+(INF-2680, INF-2583): `podDisruptionBudget` and `affinity` of a VMAlert
+spec. A budget so a node drain or a consolidation takes one replica at a
+time, and a preferred spread over nodes so no two sit on the one node a
+drain empties. Called only above one replica: `maxUnavailable: 1` on a lone
+pod would protect nothing, and `minAvailable: 1` on it would block every
+drain of its node. The operator labels its pods with the CR's own name,
+which is the `instance` argument. Lines start at column 0; indent at the
+call site.
+*/}}
+{{- define "observability-stack.vmalert.spread" -}}
+podDisruptionBudget:
+  maxUnavailable: 1
+affinity:
+  podAntiAffinity:
+    preferredDuringSchedulingIgnoredDuringExecution:
+      - weight: 100
+        podAffinityTerm:
+          topologyKey: kubernetes.io/hostname
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: vmalert
+              app.kubernetes.io/instance: {{ .instance }}
+{{- end -}}
+
+{{/*
 The `notifiers:` entries of a vmalert that notifies this install's
 Alertmanager: one per replica of the pair, or the one URL. Shared by the
 main alerters and the remote evaluators (templates/vmalert.yaml). Lines

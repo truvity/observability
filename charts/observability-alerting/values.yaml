@@ -80,12 +80,19 @@ vmalert:
   # hostname anti-affinity. The replicas are identical vmalerts, the
   # documented HA shape: Alertmanager deduplicates what they notify and
   # the store's `-dedup.minScrapeInterval` (= `interval`) deduplicates what
-  # they write. The logs alerter and the remote evaluators stay at one.
+  # they write. The logs alerter (`logs.replicaCount`) and each remote
+  # evaluator (`remoteEvaluators[].replicaCount`) have their own, also 1.
   replicaCount: 1
   # -- The rules over logs. Renders a second vmalert with
   # `-rule.defaultRuleType=vlogs` and the log store as its datasource.
   logs:
     enabled: true
+    # -- Replicas of the logs alerter. Above 1: the same PodDisruptionBudget
+    # and hostname anti-affinity as `vmalert.replicaCount`. Identical
+    # replicas notify the same Alertmanager, which deduplicates alerts with
+    # the same labels, and write the same `ALERTS`/`ALERTS_FOR_STATE`
+    # series to the metrics store, which deduplicates identical samples.
+    replicaCount: 1
     # -- `-rule.evalDelay`. vmalert's own default is 30s, chosen to match
     # VictoriaMetrics' `-search.latencyOffset` — a flag that exists
     # because vmselect deliberately withholds the newest samples of a
@@ -145,6 +152,7 @@ vmalert:
   remoteEvaluators: []
   # - name: other-store            # DNS label; names the VMAlert and the rule label
   #   evaluationInterval: 1m       # default: `interval`
+  #   replicaCount: 2              # default: 1; above 1 adds a PodDisruptionBudget and a hostname spread
   #   datasource:
   #     url: https://metrics.other-store.example   # the read endpoint, e.g. its proxy
   #     auth:                      # exactly one of bearer / basic

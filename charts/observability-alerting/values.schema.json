@@ -432,6 +432,11 @@
             "enabled": {
               "type": "boolean"
             },
+            "replicaCount": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "Replicas of the logs alerter (default 1). Above 1: a PodDisruptionBudget and preferred hostname anti-affinity."
+            },
             "evalDelay": {
               "$ref": "#/definitions/duration",
               "description": "`-rule.evalDelay` for the logs alerter only. The 30s default exists to match `-search.latencyOffset`, a VictoriaMetrics flag that compensates for query-time data delay on the METRICS store; VictoriaLogs has no such offset, so inheriting it delays every log-based alert by 30s for a latency that store does not have."
@@ -460,6 +465,11 @@
               },
               "evaluationInterval": {
                 "$ref": "#/definitions/duration"
+              },
+              "replicaCount": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "Replicas of this evaluator (default 1). Above 1: a PodDisruptionBudget and preferred hostname anti-affinity."
               },
               "datasource": {
                 "type": "object",

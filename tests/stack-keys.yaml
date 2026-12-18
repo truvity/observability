@@ -93,6 +93,12 @@ fixes:
     reason: "bug fix (INF-2680): the metrics vmalert is the one backend of the proxy's /api/v1/alerts route and of the status box's deadman, and a single pod with no PodDisruptionBudget made it a single point of failure (a node consolidation or one blackholed path took the alerts read down). Above 1 the chart renders a budget and hostname anti-affinity. observability-alerting renders the same vmalerts, so the stack renders them under `alerting.source: stack` and needs the key. Default 1 renders what the chart always rendered."
   - key: "values:vmalert.replicaCount"
     reason: "default of vmalert.replicaCount (1)"
+  - key: "schema:vmalert.logs.replicaCount"
+    reason: "bug fix (INF-2583): the logs alerter is one pod with no PodDisruptionBudget, so a node move stops every log-based alert for about a minute. Same shape as vmalert.replicaCount (a budget and a hostname spread above 1); identical replicas notify the same Alertmanager, which deduplicates. observability-alerting renders the same vmalerts, so the stack renders them under `alerting.source: stack` and needs the key. Default 1 renders what the chart always rendered."
+  - key: "values:vmalert.logs.replicaCount"
+    reason: "default of vmalert.logs.replicaCount (1)"
+  - key: "schema:vmalert.remoteEvaluators.[].replicaCount"
+    reason: "bug fix (INF-2583): a remote evaluator is one pod with no PodDisruptionBudget, so a node move stops evaluation of the rules it owns for about a minute. Same shape as vmalert.replicaCount; per entry, default 1 (no values: key, the list is empty by default)."
 
 keys:
   - "schema:alertmanager"
