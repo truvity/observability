@@ -1,0 +1,20 @@
+# Two metrics alerters (INF-2680): `vmalert.replicaCount: 2` renders the
+# metrics VMAlert with two replicas, a PodDisruptionBudget
+# (`maxUnavailable: 1`) and preferred hostname anti-affinity against its own
+# pods. The logs VMAlert stays at one replica with neither.
+global:
+  cluster:
+    dnsDomain: cluster.example.
+
+vmalert:
+  replicaCount: 2
+  externalUrl: https://grafana.example
+
+notifications:
+  slack:
+    workspaces:
+      - name: acme
+        appTokenSecret: {name: example-acme-slack-bot, key: token}
+  severities:
+    critical: {receiver: slack, channel: "#alerts-critical"}
+    warning: {receiver: slack, channel: "#alerts"}

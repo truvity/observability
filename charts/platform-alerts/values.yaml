@@ -1409,6 +1409,47 @@ groups:
     # `pendingPods.keepClusterLabel`).
     keepClusterLabel: false
 
+  # The authorising proxy's own backend dials, per vmauth pod (INF-2680).
+  #
+  # Off by default: it reads vmauth's own `/metrics`, which only an install
+  # that scrapes the proxy has. One series, read off a live store scraping
+  # vmauth v1.152.0 (`vmauth_backend_dial_errors_total{namespace,pod,...}`,
+  # a counter; its sibling `vmauth_backend_dials_total` counts attempts).
+  #
+  # The incident. After a node consolidation one vmauth pod could not open a
+  # connection to the one vmalert behind `/api/v1/alerts`: the SYNs were
+  # dropped (vmalert's NetworkPolicy had not reached that pod's IP on the
+  # backend's node), the other pods were fine, and the status box's deadman
+  # paged with no named cause. vmauth's backend dial timeout is a fixed 30s
+  # (`lib/netutil` `Dialer`, not a flag) and a caller's own timeout is
+  # shorter, so the request was never answered with a 502, the backend was
+  # never marked broken, and `vmauth_user_request_backend_errors_total`
+  # stayed 0. The only signal was this counter on that one pod, which rose
+  # each time a caller gave up on a dial that had not completed: a dial
+  # cancelled by the caller is counted as a dial error.
+  #
+  # A pod that cannot dial is a pod-level fault (its own policy entry, its
+  # node), so the sum is per pod, not per proxy. A proxy restarting its
+  # backends or a store restart also produces a few dial errors; the window
+  # and `threshold` leave room for that, and the default severity is
+  # `warning`.
+  vmauth:
+    enabled: false
+    # -- Look-back of the count. Longer than the poll interval of the
+    # slowest caller that reads through the proxy (the status box's
+    # deadman polls every 2m, and only the share of its calls that land on
+    # the bad pod fail).
+    window: 30m
+    # -- Fire when MORE than this many dial errors of one pod fall in
+    # `window`. 1 means two or more: one refused dial is a restarting
+    # backend, two or more on one pod in half an hour is not.
+    threshold: 1
+    for: 5m
+    severity: warning
+    # -- Keep the series' own `clusterLabel` on the alert (see
+    # `pendingPods.keepClusterLabel`).
+    keepClusterLabel: false
+
   # -- THE VENDORED UPSTREAM RULE PACK (restructure step 4). OFF by default; see
   # upstream/PIN.yaml for the pinned sources and docs/reference.md for the keys.
   #

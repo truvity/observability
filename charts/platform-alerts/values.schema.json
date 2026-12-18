@@ -197,7 +197,7 @@
     "groups": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["backups", "writePath", "volumes", "storeLimits", "kargo", "pendingPods", "nodeClaims", "cnpg", "nodeMemoryPressure", "probes", "nats", "argocd", "eso", "ack", "podSecurity", "podSecurityAudit", "authFailures", "envoyRoutes", "certificates", "restarts", "workloadAbsent", "arcRunners", "cloudwatchInsights", "upstream"],
+      "required": ["backups", "writePath", "volumes", "storeLimits", "kargo", "pendingPods", "nodeClaims", "cnpg", "nodeMemoryPressure", "probes", "nats", "argocd", "eso", "ack", "podSecurity", "podSecurityAudit", "authFailures", "envoyRoutes", "certificates", "restarts", "workloadAbsent", "arcRunners", "cloudwatchInsights", "vmauth", "upstream"],
       "properties": {
         "backups": {
           "type": "object",
@@ -750,6 +750,19 @@
           "properties": {
             "enabled": { "type": "boolean" },
             "window": { "$ref": "#/definitions/duration" },
+            "for": { "$ref": "#/definitions/duration" },
+            "severity": { "$ref": "#/definitions/severity" },
+            "keepClusterLabel": { "type": "boolean" }
+          }
+        },
+        "vmauth": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["enabled"],
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "window": { "$ref": "#/definitions/duration" },
+            "threshold": { "type": "number", "minimum": 0 },
             "for": { "$ref": "#/definitions/duration" },
             "severity": { "$ref": "#/definitions/severity" },
             "keepClusterLabel": { "type": "boolean" }

@@ -378,6 +378,15 @@ vmalert:
   # resolves an unset value; an explicit `true`/`false` pins it, and an
   # explicit `true` beside `mode: operator-only` is refused.
   enabled: null
+  # -- Replicas of the METRICS alerter (and of its peer under `ha`). The
+  # proxy's `/api/v1/alerts` route and the status box's deadman read it, so
+  # one pod is one point of failure for both. Above 1 the chart also
+  # renders a PodDisruptionBudget (`maxUnavailable: 1`) and preferred
+  # hostname anti-affinity. The replicas are identical vmalerts, the
+  # documented HA shape: Alertmanager deduplicates what they notify and
+  # the store's `-dedup.minScrapeInterval` (= `interval`) deduplicates what
+  # they write. The logs alerter and the remote evaluators stay at one.
+  replicaCount: 1
   # -- The rules over logs. Renders a second vmalert with
   # `-rule.defaultRuleType=vlogs` and the log store as its datasource.
   logs:

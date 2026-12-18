@@ -699,6 +699,28 @@ Alerts: `ACKControllerDown`, `ACKControllerReplicaDown`,
 `ACKResourceConditionsAbsent` (on with `terminalCondition`),
 `ACKTerminalReconcileErrors` (opt-in), `ACKReconcilePanics`.
 
+### `groups.vmauth`
+
+Off by default. Reads vmauth's own `vmauth_backend_dial_errors_total`, so an
+install that scrapes the proxy. vmauth's backend dial timeout is a fixed 30s
+(not a flag in v1.152.0) and a caller's timeout is shorter, so a pod whose
+connections to a backend are silently dropped answers nothing, marks no
+backend broken and counts no backend error; the dials a caller gave up on
+are counted here, on that pod alone (INF-2680).
+
+| Value | Type | Default | What it does |
+|---|---|---|---|
+| `enabled` | bool | `false` | Renders the group. |
+| `window` | duration | `30m` | Look-back of the count. |
+| `threshold` | number | `1` | Fires when MORE than this many dial errors of one pod fall in `window`. |
+| `for` | duration | `5m` | Hold time. |
+| `severity` | enum | `warning` | Severity of `VMAuthBackendUnreachable`. |
+| `keepClusterLabel` | bool | `false` | As `groups.pendingPods.keepClusterLabel`. |
+
+Alert: `VMAuthBackendUnreachable`, one per vmauth pod. The summary names the
+pod; the metric has no backend label, so the backend is found by comparing
+the pod with its siblings.
+
 ### `groups.cloudwatchInsights`
 
 Off by default. For an `observability-emitters` `cloudwatchLogs.readMode:
@@ -864,6 +886,7 @@ Who needs the credential:
 | Value | Type | Default | What it does |
 |---|---|---|---|
 | `vmalert.enabled` | bool | `null` (0.9.0) | Renders the metrics vmalert. Null resolves through `mode` — see `vmauth.enabled`'s own row. |
+| `vmalert.replicaCount` | int | `1` | Replicas of the METRICS alerter (and its peer under `ha`): the backend of the proxy's `/api/v1/alerts` route and of the status box's deadman. Above 1 the chart renders a PodDisruptionBudget (`maxUnavailable: 1`) and preferred hostname anti-affinity. The replicas are identical vmalerts, the documented HA shape: Alertmanager deduplicates what they notify, and the store's `-dedup.minScrapeInterval` (= `interval`) what they write. The logs alerter and the remote evaluators stay at one. |
 | `vmalert.logs.enabled` | bool | `true` | Renders the second one, with `-rule.defaultRuleType=vlogs`. |
 | `vmalert.logs.evalDelay` | duration | `5s` | `-rule.evalDelay` for the logs alerter only. The upstream default (30s) exists to match VictoriaMetrics' `-search.latencyOffset`; VictoriaLogs has no such offset, so inheriting it delays every log-based alert by 30 seconds for a latency the log store does not have. |
 | `vmalert.externalUrl` | string | `""` | `-external.url`. Empty leaves vmalert's own default, which is the pod hostname — every alert's source link dead outside the cluster. |

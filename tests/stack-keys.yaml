@@ -89,6 +89,10 @@ fixes:
     reason: "bug fix (#525): a writer's capped on-disk queue deletes its oldest data once full, WriterBufferGrowing resolves at the cap and WriterDroppingPackets counts only rejections, so nothing paged while data was lost. Empty default renders nothing."
   - key: "values:selfAlerts.writer.queueDroppedMetric"
     reason: "default of selfAlerts.writer.queueDroppedMetric (empty: no rule)"
+  - key: "schema:vmalert.replicaCount"
+    reason: "bug fix (INF-2680): the metrics vmalert is the one backend of the proxy's /api/v1/alerts route and of the status box's deadman, and a single pod with no PodDisruptionBudget made it a single point of failure (a node consolidation or one blackholed path took the alerts read down). Above 1 the chart renders a budget and hostname anti-affinity. observability-alerting renders the same vmalerts, so the stack renders them under `alerting.source: stack` and needs the key. Default 1 renders what the chart always rendered."
+  - key: "values:vmalert.replicaCount"
+    reason: "default of vmalert.replicaCount (1)"
 
 keys:
   - "schema:alertmanager"

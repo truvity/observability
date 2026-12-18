@@ -2773,6 +2773,44 @@ spec:
             {{- with (include "platform-alerts.runbook" (dict "root" $ "alert" "ARCJobStartupSlow")) }}{{ . | nindent 12 }}{{- end }}
         {{- end }}
     {{- end }}
+    {{- if .Values.groups.vmauth.enabled }}
+    {{- $g := .Values.groups.vmauth }}
+    {{- $omit := ternary $.Values.clusterLabel "" (and $g.keepClusterLabel (ne $.Values.clusterLabel "")) }}
+    - name: platform-alerts.vmauth
+      interval: {{ .Values.interval }}
+      rules:
+        # One vmauth pod cannot open connections to its backends (INF-2680).
+        #
+        # `vmauth_backend_dial_errors_total` is vmauth's own count of
+        # backend dials that failed, including one the CALLER abandoned
+        # before it completed. That is the case that matters: a dropped SYN
+        # (a NetworkPolicy entry that has not reached this pod's IP on the
+        # backend's node) holds the dial for vmauth's fixed 30s timeout, the
+        # caller's own timeout is shorter, and vmauth then answers nothing,
+        # marks nothing broken and counts no backend error. The other pods
+        # keep answering, so only calls that land on this pod fail and
+        # whatever reads through the proxy reports a flapping check with no
+        # cause. Per pod, because the fault is the pod's own path.
+        - alert: VMAuthBackendUnreachable
+          expr: >-
+            sum by ({{ $b }}namespace, pod) (increase(vmauth_backend_dial_errors_total[{{ $g.window }}])) > {{ $g.threshold }}
+          for: {{ $g.for }}
+          labels:
+            {{- include "platform-alerts.labels" (dict "root" $ "ns" $nsN "severity" $g.severity "omit" $omit) | nindent 12 }}
+          annotations:
+            summary: "vmauth pod {{`{{ $labels.namespace }}`}}/{{`{{ $labels.pod }}`}} cannot open connections to its backends"
+            description: >-
+              This vmauth pod failed {{`{{ $value | humanize }}`}} backend
+              dials in the last {{ $g.window }}. The dial errors include
+              dials a caller gave up on, so a backend that silently drops
+              this pod's connections (a NetworkPolicy entry for this pod's
+              IP that its node has not applied) is counted even though
+              vmauth returns no error. Other vmauth pods answering while
+              this one does not points at this pod, not at the backend:
+              compare it with its siblings and delete it, so its
+              replacement gets a new IP and a fresh policy entry.
+            {{- with (include "platform-alerts.runbook" (dict "root" $ "alert" "VMAuthBackendUnreachable")) }}{{ . | nindent 12 }}{{- end }}
+    {{- end }}
     {{- if .Values.groups.cloudwatchInsights.enabled }}
     {{- $g := .Values.groups.cloudwatchInsights }}
     {{- $omit := ternary $.Values.clusterLabel "" (and $g.keepClusterLabel (ne $.Values.clusterLabel "")) }}
