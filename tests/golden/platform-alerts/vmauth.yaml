@@ -1,0 +1,49 @@
+---
+# Source: platform-alerts/templates/vmrule.yaml
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMRule
+metadata:
+  name: platform-alerts
+  labels:
+    app.kubernetes.io/name: platform-alerts
+    app.kubernetes.io/instance: platform-alerts
+    app.kubernetes.io/managed-by: Helm
+    observability.truvity.io/evaluator: metrics
+    observability.truvity.io/rule-type: alert
+spec:
+  groups:
+    - name: platform-alerts.vmauth
+      interval: 1m
+      rules:
+        # One vmauth pod cannot open connections to its backends (INF-2680).
+        #
+        # `vmauth_backend_dial_errors_total` is vmauth's own count of
+        # backend dials that failed, including one the CALLER abandoned
+        # before it completed. That is the case that matters: a dropped SYN
+        # (a NetworkPolicy entry that has not reached this pod's IP on the
+        # backend's node) holds the dial for vmauth's fixed 30s timeout, the
+        # caller's own timeout is shorter, and vmauth then answers nothing,
+        # marks nothing broken and counts no backend error. The other pods
+        # keep answering, so only calls that land on this pod fail and
+        # whatever reads through the proxy reports a flapping check with no
+        # cause. Per pod, because the fault is the pod's own path.
+        - alert: VMAuthBackendUnreachable
+          expr: >-
+            sum by (k8s_cluster_name, namespace, pod) (increase(vmauth_backend_dial_errors_total[30m])) > 1
+          for: 5m
+          labels:
+            k8s_namespace_name: '{{ $labels.namespace }}'
+            severity: warning
+          annotations:
+            summary: "vmauth pod {{ $labels.namespace }}/{{ $labels.pod }} cannot open connections to its backends"
+            description: >-
+              This vmauth pod failed {{ $value | humanize }} backend
+              dials in the last 30m. The dial errors include
+              dials a caller gave up on, so a backend that silently drops
+              this pod's connections (a NetworkPolicy entry for this pod's
+              IP that its node has not applied) is counted even though
+              vmauth returns no error. Other vmauth pods answering while
+              this one does not points at this pod, not at the backend:
+              compare it with its siblings and delete it, so its
+              replacement gets a new IP and a fresh policy entry.
+            runbook_url: "https://runbooks.example.com/VMAuthBackendUnreachable"

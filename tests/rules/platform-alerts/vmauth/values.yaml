@@ -1,0 +1,13 @@
+# The vmauth group alone, at its own defaults: window 30m, more than 1 dial
+# error, held 5m, warning.
+groups:
+  backups:
+    enabled: false
+  writePath:
+    enabled: false
+  volumes:
+    enabled: false
+  storeLimits:
+    enabled: false
+  vmauth:
+    enabled: true

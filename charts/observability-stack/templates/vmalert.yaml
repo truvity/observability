@@ -87,7 +87,46 @@ metadata:
     {{- include "observability-stack.labels" $root | nindent 4 }}
     observability.rule-type: {{ ternary "vlogs" "prometheus" $isLogs }}
 spec:
-  replicaCount: 1
+  {{- /*
+  `vmalert.replicaCount` (default 1) applies to the METRICS alerters only
+  (the primary, and its peer under `ha`): the one the proxy's
+  `/api/v1/alerts` route and the status box's deadman read, so a single
+  pod there is a single point of failure for both (INF-2680: a lone pod
+  with no budget was the only backend of that route). The logs alerter
+  and the remote evaluators stay at one.
+
+  Running several identically configured vmalerts is the documented HA
+  shape (docs.victoriametrics.com/victoriametrics/vmalert/#ha-vmalert,
+  v1.152.0): they evaluate the same rules, write state and results to the
+  same store, and notify the same Alertmanagers, which deduplicate alerts
+  with identical labels. The store already deduplicates their output:
+  `-dedup.minScrapeInterval` equals the evaluation interval (`interval`,
+  see its comment), which is the setting that section asks for. No
+  `replica` external label is added, for the reason given above.
+  */}}
+  {{- $replicas := ternary 1 (int $root.Values.vmalert.replicaCount) $isLogs }}
+  replicaCount: {{ $replicas }}
+  {{- if gt $replicas 1 }}
+  {{- /*
+  A budget so a node drain or a consolidation takes one at a time, and a
+  preferred spread over nodes so both are not on the one node a drain
+  empties. Rendered only above one replica: `maxUnavailable: 1` on a lone
+  pod would protect nothing, and `minAvailable: 1` on it would block every
+  drain of its node. The operator labels its pods with the CR's own name.
+  */}}
+  podDisruptionBudget:
+    maxUnavailable: 1
+  affinity:
+    podAntiAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 100
+          podAffinityTerm:
+            topologyKey: kubernetes.io/hostname
+            labelSelector:
+              matchLabels:
+                app.kubernetes.io/name: vmalert
+                app.kubernetes.io/instance: {{ printf "%s-%s" $fullname $kind }}{{ if $isPeer }}-peer{{ end }}
+  {{- end }}
   {{- if or $ha $ownerFill }}
   podMetadata:
     {{- if $ownerFill }}

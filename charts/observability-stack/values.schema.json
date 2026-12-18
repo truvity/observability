@@ -426,6 +426,11 @@
           "type": ["boolean", "null"],
           "description": "Null (the default): on when `mode` is \"full\", off when `mode` is \"operator-only\" -- this mode turns it off ITSELF. An explicit true or false pins it regardless of mode; an explicit true beside `mode: operator-only` is refused, the same contradiction every other component in this mode refuses."
         },
+        "replicaCount": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Replicas of the metrics alerter (and its peer under `ha`). Above 1: a PodDisruptionBudget and preferred hostname anti-affinity."
+        },
         "logs": {
           "type": "object",
           "additionalProperties": false,
