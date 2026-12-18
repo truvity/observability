@@ -36,3 +36,5 @@ groups:
     keepClusterLabel: true
   cloudwatchInsights:
     keepClusterLabel: true
+  vmauth:
+    keepClusterLabel: true

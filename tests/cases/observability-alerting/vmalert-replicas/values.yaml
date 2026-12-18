@@ -5,7 +5,25 @@ stackReleaseName: observability-stack
 tenancy: {}
 vmalert:
   replicaCount: 2
+  logs:
+    replicaCount: 2
   externalUrl: https://grafana.example
+  remoteEvaluators:
+  - name: other-store
+    replicaCount: 2
+    datasource:
+      url: https://metrics.other-store.example
+      auth:
+        bearer:
+          secretName: example-other-store-read
+          key: token
+  - name: third-store
+    datasource:
+      url: https://metrics.third-store.example
+      auth:
+        bearer:
+          secretName: example-third-store-read
+          key: token
 notifications:
   slack:
     workspaces:

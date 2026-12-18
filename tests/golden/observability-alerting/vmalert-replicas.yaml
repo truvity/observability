@@ -69,6 +69,8 @@ spec:
         operator: NotIn
         values:
           - "logs"
+          - "other-store"
+          - "third-store"
       - key: observability.rule-type
         operator: NotIn
         values:
@@ -125,7 +127,19 @@ metadata:
     app.kubernetes.io/part-of: observability-stack
     observability.rule-type: vlogs
 spec:
-  replicaCount: 1
+  replicaCount: 2
+  podDisruptionBudget:
+    maxUnavailable: 1
+  affinity:
+    podAntiAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 100
+          podAffinityTerm:
+            topologyKey: kubernetes.io/hostname
+            labelSelector:
+              matchLabels:
+                app.kubernetes.io/name: vmalert
+                app.kubernetes.io/instance: observability-stack-logs
   evaluationInterval: 30s
   securityContext:
     runAsNonRoot: true
@@ -182,6 +196,160 @@ spec:
     external.url: https://grafana.example
     rule.defaultRuleType: vlogs
     rule.evalDelay: 5s
+
+---
+# Source: observability-alerting/templates/vmalert.yaml
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMAlert
+metadata:
+  name: observability-stack-remote-other-store
+  labels:
+    app.kubernetes.io/name: observability-stack
+    app.kubernetes.io/instance: observability-stack
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: observability-stack
+    observability.rule-type: prometheus
+    observability.truvity.io/evaluator: other-store
+spec:
+  replicaCount: 2
+  podDisruptionBudget:
+    maxUnavailable: 1
+  affinity:
+    podAntiAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 100
+          podAffinityTerm:
+            topologyKey: kubernetes.io/hostname
+            labelSelector:
+              matchLabels:
+                app.kubernetes.io/name: vmalert
+                app.kubernetes.io/instance: observability-stack-remote-other-store
+  evaluationInterval: 30s
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 65534
+    runAsGroup: 65534
+    fsGroup: 65534
+    fsGroupChangePolicy: OnRootMismatch
+    seccompProfile:
+      type: RuntimeDefault
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop:
+        - ALL
+  ruleSelector:
+    matchLabels:
+      observability.truvity.io/evaluator: other-store
+    matchExpressions:
+      - key: observability.rule-type
+        operator: NotIn
+        values:
+          - vlogs
+  ruleNamespaceSelector: {}
+  resources:
+    limits:
+      memory: 512Mi
+    requests:
+      cpu: 50m
+      memory: 512Mi
+  datasource:
+    url: "https://metrics.other-store.example"
+    bearerTokenSecret:
+      name: "example-other-store-read"
+      key: "token"
+  remoteWrite:
+    url: "http://vmsingle-observability-stack-victoria-metrics-k8s-stack.default.svc:8428"
+    basicAuth:
+      username:
+        name: "observability-store-credentials"
+        key: "username"
+      password:
+        name: "observability-store-credentials"
+        key: "password"
+  remoteRead:
+    url: "http://vmsingle-observability-stack-victoria-metrics-k8s-stack.default.svc:8428"
+    basicAuth:
+      username:
+        name: "observability-store-credentials"
+        key: "username"
+      password:
+        name: "observability-store-credentials"
+        key: "password"
+  notifiers:
+    - url: "http://vmalertmanager-observability-stack.default.svc:9093"
+  extraArgs:
+    external.url: "https://grafana.example"
+
+---
+# Source: observability-alerting/templates/vmalert.yaml
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMAlert
+metadata:
+  name: observability-stack-remote-third-store
+  labels:
+    app.kubernetes.io/name: observability-stack
+    app.kubernetes.io/instance: observability-stack
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: observability-stack
+    observability.rule-type: prometheus
+    observability.truvity.io/evaluator: third-store
+spec:
+  replicaCount: 1
+  evaluationInterval: 30s
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 65534
+    runAsGroup: 65534
+    fsGroup: 65534
+    fsGroupChangePolicy: OnRootMismatch
+    seccompProfile:
+      type: RuntimeDefault
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop:
+        - ALL
+  ruleSelector:
+    matchLabels:
+      observability.truvity.io/evaluator: third-store
+    matchExpressions:
+      - key: observability.rule-type
+        operator: NotIn
+        values:
+          - vlogs
+  ruleNamespaceSelector: {}
+  resources:
+    limits:
+      memory: 512Mi
+    requests:
+      cpu: 50m
+      memory: 512Mi
+  datasource:
+    url: "https://metrics.third-store.example"
+    bearerTokenSecret:
+      name: "example-third-store-read"
+      key: "token"
+  remoteWrite:
+    url: "http://vmsingle-observability-stack-victoria-metrics-k8s-stack.default.svc:8428"
+    basicAuth:
+      username:
+        name: "observability-store-credentials"
+        key: "username"
+      password:
+        name: "observability-store-credentials"
+        key: "password"
+  remoteRead:
+    url: "http://vmsingle-observability-stack-victoria-metrics-k8s-stack.default.svc:8428"
+    basicAuth:
+      username:
+        name: "observability-store-credentials"
+        key: "username"
+      password:
+        name: "observability-store-credentials"
+        key: "password"
+  notifiers:
+    - url: "http://vmalertmanager-observability-stack.default.svc:9093"
+  extraArgs:
+    external.url: "https://grafana.example"
 
 ---
 # Source: observability-alerting/templates/vmalertmanager.yaml
@@ -351,3 +519,27 @@ spec:
               Slack are not arriving: check the workspace's bot token
               Secret, that the channel exists (a private channel needs the
               bot invited) and Slack's own status.
+        # RemoteEvaluatorFailing. A remote evaluator (templates/vmalert.yaml,
+        # `vmalert.remoteEvaluators`) whose datasource is unreachable, or
+        # whose credential is refused, fails every rule evaluation: its
+        # rules never fire and nothing else says so. vmalert counts these
+        # on its own /metrics, which the local store scrapes like the main
+        # alerter's; the series are picked by the evaluator pods' name
+        # (`vmalert-<release>-remote-<name>-...`), and the three counter
+        # names are the ones vmalert has used for rule-evaluation errors
+        # (an absent name simply contributes nothing). Fires through the
+        # local Alertmanager. Healthy range: 0.
+        - alert: RemoteEvaluatorFailing
+          expr: >-
+            sum without (instance) (increase({__name__=~"vmalert_(alerting|recording)_rules_errors_total|vmalert_execution_errors_total", pod=~"vmalert-observability-stack-remote-.+"}[10m])) > 0
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "A remote evaluator is failing to evaluate its rules"
+            description: >-
+              {{ $labels.pod }} recorded rule evaluation errors in the
+              last 10m. Its rules, which live
+              against another store, are not being evaluated: check that
+              store's endpoint, the read credential Secret and the egress
+              from this namespace.

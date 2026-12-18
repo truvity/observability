@@ -1,14 +1,31 @@
-# Two metrics alerters (INF-2680): `vmalert.replicaCount: 2` renders the
-# metrics VMAlert with two replicas, a PodDisruptionBudget
+# Two replicas of every vmalert (INF-2680, INF-2583): `vmalert.replicaCount: 2`
+# renders the metrics VMAlert with two replicas, a PodDisruptionBudget
 # (`maxUnavailable: 1`) and preferred hostname anti-affinity against its own
-# pods. The logs VMAlert stays at one replica with neither.
+# pods. `vmalert.logs.replicaCount: 2` and a remote evaluator's
+# `replicaCount: 2` render the same for the logs VMAlert and for that
+# evaluator, each against its own pod name. A remote evaluator that sets
+# nothing (`third-store`) stays at one with neither.
 global:
   cluster:
     dnsDomain: cluster.example.
 
 vmalert:
   replicaCount: 2
+  logs:
+    replicaCount: 2
   externalUrl: https://grafana.example
+  remoteEvaluators:
+    - name: other-store
+      replicaCount: 2
+      datasource:
+        url: https://metrics.other-store.example
+        auth:
+          bearer: {secretName: example-other-store-read, key: token}
+    - name: third-store
+      datasource:
+        url: https://metrics.third-store.example
+        auth:
+          bearer: {secretName: example-third-store-read, key: token}
 
 notifications:
   slack:
