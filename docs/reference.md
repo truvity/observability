@@ -663,6 +663,14 @@ and survives as `exported_namespace` under `honor_labels: false`, which
 | `workqueueFor` | duration | `30m` | A work queue above zero for the whole hold. |
 | `absentFor` | duration | `15m` | Nothing in `namespace` scraped. |
 | `keepClusterLabel` | bool | `false` | As `groups.pendingPods.keepClusterLabel`; not applied to the `absent` alerts, which always keep their own cluster label (see `absentLookback`). |
+| `expectedFailures.namespace` / `.name` | string (regex) | unset | ExternalSecrets that fail on purpose, such as probes that prove a refusal. Both anchored patterns must match the object. Left out of `ESOExternalSecretNotReady`; their `externalsecret_sync_calls_error` increase is subtracted from the `externalsecret` controller's total in `ESOReconcileErrors`. |
+| `expectedFailures.provider` | string | unset | The `provider` label of the expected failures, e.g. `AWS/ParameterStore`: also subtracts their sync errors from that provider's failed calls in `ESOProviderAPIErrors`. That metric has no per-object label. Other providers are never reduced. |
+
+The subtraction assumes an expected failure counts one sync error for one
+failed provider call, as a refused read of one key does. An object that fails
+without calling the provider would hide as many real call errors, and one that
+makes several calls would leave some over and keep alerting. The two
+subtracting rules fire above 0.5 instead of above 0.
 
 Alerts: `ESOWebhookDown`, `ESOWebhookReplicaDown`, `ESOWebhookAbsent`,
 `ESOExternalSecretNotReady`,

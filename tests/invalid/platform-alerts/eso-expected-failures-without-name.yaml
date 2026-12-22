@@ -1,0 +1,7 @@
+# expect: at '/groups/eso/expectedFailures': missing property 'name'
+# A namespace alone would leave out every ExternalSecret in it.
+groups:
+  eso:
+    enabled: true
+    expectedFailures:
+      namespace: probe-.*

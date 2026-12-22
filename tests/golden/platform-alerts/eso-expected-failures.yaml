@@ -1,0 +1,259 @@
+---
+# Source: platform-alerts/templates/vmrule.yaml
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMRule
+metadata:
+  name: platform-alerts
+  labels:
+    app.kubernetes.io/name: platform-alerts
+    app.kubernetes.io/instance: platform-alerts
+    app.kubernetes.io/managed-by: Helm
+    observability.truvity.io/evaluator: metrics
+    observability.truvity.io/rule-type: alert
+spec:
+  groups:
+    - name: platform-alerts.eso
+      interval: 1m
+      rules:
+        # No replica of a webhook Service answers its metrics scrape.
+        #
+        # Both validating webhooks of External Secrets Operator
+        # (ExternalSecret and SecretStore validation) fail closed
+        # (`failurePolicy: Fail`). The rule is per webhook Service (`job` is
+        # the Service its ServiceMonitor scrapes through, so it survives pod
+        # replacement and keeps two installations apart), not per pod: while
+        # one replica still answers it is a ready endpoint and admission goes
+        # on, so one pod down is ESOWebhookReplicaDown below. What is measured
+        # is the scrape of the webhook pods' metrics port, not an admission
+        # request: the text says so, and names the check that proves the
+        # rest.
+        - alert: ESOWebhookDown
+          expr: >-
+            max by (k8s_cluster_name, namespace, job) (up{namespace="external-secrets", job=~"external-secrets-webhook.*"}) == 0
+          for: 5m
+          labels:
+            k8s_namespace_name: '{{ $labels.namespace }}'
+            severity: critical
+          annotations:
+            summary: "No replica of the External Secrets webhook {{ $labels.job }} has answered its scrape for 5m"
+            description: >-
+              Every scrape target of the webhook Service {{ $labels.job }}
+              in external-secrets has reported up == 0 for 5m: no
+              webhook pod answers on its metrics port. The webhooks fail
+              closed, so if the pods are also missing from the Service's
+              ready endpoints, creates and updates of ExternalSecrets,
+              SecretStores and ClusterSecretStores are refused. Confirm with
+              `kubectl -n external-secrets get endpointslices` and a server-side
+              dry-run of one ExternalSecret (`kubectl apply --dry-run=server`),
+              then check the pods, their events and their logs; as a last
+              resort the webhook configurations can be set to ignore failures.
+        # One webhook pod that does not answer while another replica of the
+        # same Service does.
+        #
+        # Only selected while another replica of that Service answers
+        # (`and on ... == 1`), so it never fires together with
+        # ESOWebhookDown: a full outage is that rule's, and a single-replica
+        # webhook that is down pages there, as before.
+        - alert: ESOWebhookReplicaDown
+          expr: >-
+            (max by (k8s_cluster_name, namespace, job, pod) (up{namespace="external-secrets", job=~"external-secrets-webhook.*"}) == 0)
+            and on (k8s_cluster_name, namespace, job)
+            (max by (k8s_cluster_name, namespace, job) (up{namespace="external-secrets", job=~"external-secrets-webhook.*"}) == 1)
+          for: 5m
+          labels:
+            k8s_namespace_name: '{{ $labels.namespace }}'
+            severity: warning
+          annotations:
+            summary: "The External Secrets webhook pod {{ $labels.pod }} has not answered its scrape for 5m"
+            description: >-
+              The pod {{ $labels.pod }} of the webhook Service
+              {{ $labels.job }} has reported up == 0 for 5m,
+              while another replica of the same Service answers. Admission is
+              served by the answering replica as long as it is a ready
+              endpoint; the webhook has lost its spare. Check the pod, its
+              events and its node.
+        # A webhook Service that stopped reporting: its targets are gone or no
+        # longer scraped, which `== 0` above cannot see once the series are
+        # stale. Per cluster and per `job`, so one webhook Service vanishing
+        # is not hidden by another one (or another cluster's) still
+        # reporting; nothing reporting at all fires through the whole-store
+        # `absent()`.
+        - alert: ESOWebhookAbsent
+          expr: >-
+            (group by (k8s_cluster_name, job) (max_over_time(up{namespace="external-secrets", job=~"external-secrets-webhook.*", k8s_cluster_name!=""}[1d])) unless group by (k8s_cluster_name, job) (up{namespace="external-secrets", job=~"external-secrets-webhook.*", k8s_cluster_name!=""})) or ((group by (k8s_cluster_name, job) (max_over_time(up{namespace="external-secrets", job=~"external-secrets-webhook.*", k8s_cluster_name=""}[1d])) unless ignoring (k8s_cluster_name) group by (k8s_cluster_name, job) (max_over_time(up{namespace="external-secrets", job=~"external-secrets-webhook.*", k8s_cluster_name!=""}[1d]))) unless ignoring (k8s_cluster_name) group by (k8s_cluster_name, job) (up{namespace="external-secrets", job=~"external-secrets-webhook.*"})) or (absent(up{namespace="external-secrets", job=~"external-secrets-webhook.*"}) unless on() group(max_over_time(up{namespace="external-secrets", job=~"external-secrets-webhook.*"}[1d])))
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: "An External Secrets webhook has not been scraped for 5m{{ with $labels.k8s_cluster_name }} on cluster {{ . }}{{ end }}"
+            description: >-
+              up{namespace="external-secrets", job=~"external-secrets-webhook.*"}{{ with $labels.job }} for {{ . }}{{ end }}
+              has not been seen in 5m{{ with $labels.k8s_cluster_name }} on cluster {{ . }}{{ end }}: the webhook
+              Deployment is gone, has no pods, or is no longer scraped. Its
+              admission state is unknown, not measured: if the Service has no
+              ready endpoints the webhooks fail closed and writes of
+              ExternalSecrets and SecretStores are refused. Check
+              `kubectl -n external-secrets get deploy,endpointslices` and the
+              ServiceMonitor.
+        # An ExternalSecret that is not Ready.
+        #
+        # `externalsecret_status_condition` is 1 on the series of the
+        # condition the ExternalSecret currently has. The series' own
+        # `namespace` is the ExternalSecret's, which collides with the scrape's
+        # and survives as `exported_namespace` under `honor_labels: false`,
+        # which is how this chart's emitters scrape.
+        - alert: ESOExternalSecretNotReady
+          expr: >-
+            max by (k8s_cluster_name, exported_namespace, name) (
+              externalsecret_status_condition{condition="Ready", status="False"}
+            ) == 1
+            unless on (k8s_cluster_name, exported_namespace, name)
+            externalsecret_status_condition{namespace="external-secrets", exported_namespace=~"probe-.*", name=~"refuse-.*"}
+          for: 15m
+          labels:
+            k8s_namespace_name: '{{ $labels.exported_namespace }}'
+            severity: warning
+          annotations:
+            summary: "ExternalSecret {{ $labels.exported_namespace }}/{{ $labels.name }} has not been Ready for 15m"
+            description: >-
+              The ExternalSecret is not syncing: the Kubernetes Secret it
+              owns is stale or was never created. `kubectl describe
+              externalsecret` shows the reason: a missing remote key, a store
+              that denies the read, or a template that does not render.
+        # A SecretStore that is not Ready.
+        #
+        # A store that cannot validate its provider silently stales every
+        # ExternalSecret that reads it.
+        - alert: ESOSecretStoreNotReady
+          expr: >-
+            max by (k8s_cluster_name, exported_namespace, name) (
+              secretstore_status_condition{condition="Ready", status="False"}
+            ) == 1
+          for: 10m
+          labels:
+            k8s_namespace_name: '{{ $labels.exported_namespace }}'
+            severity: warning
+          annotations:
+            summary: "SecretStore {{ $labels.exported_namespace }}/{{ $labels.name }} has not been Ready for 10m"
+            description: >-
+              The store cannot validate its provider, so every ExternalSecret
+              that reads it goes stale. `kubectl describe secretstore` shows
+              why: unreachable provider, rejected credentials or a bad
+              configuration.
+        # A ClusterSecretStore that is not Ready.
+        - alert: ESOClusterSecretStoreNotReady
+          expr: >-
+            max by (k8s_cluster_name, name) (
+              clustersecretstore_status_condition{condition="Ready", status="False"}
+            ) == 1
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: "ClusterSecretStore {{ $labels.name }} has not been Ready for 10m"
+            description: >-
+              The cluster-wide store cannot validate its provider, so every
+              ExternalSecret that reads it, in any namespace, goes stale.
+              `kubectl describe clustersecretstore` shows why.
+        # Reconciles that ended in an error, per controller.
+        #
+        # controller-runtime pre-initialises the counter at 0 for every
+        # controller, so `increase` sees the first error. `for` equal to the
+        # window means one isolated error never fires: errors must keep
+        # arriving.
+        - alert: ESOReconcileErrors
+          # The expected failures' own errors are subtracted from the
+          # externalsecret controller's total; `or` keeps the plain total
+          # for every other controller, and for this one while there is
+          # nothing to subtract.
+          expr: >-
+            (
+              (
+                sum by (k8s_cluster_name, k8s_namespace_name, controller) (
+                  increase(controller_runtime_reconcile_errors_total{namespace="external-secrets"}[15m])
+                )
+                - label_replace(
+                  sum by (k8s_cluster_name, k8s_namespace_name) (
+                    increase(externalsecret_sync_calls_error{namespace="external-secrets", exported_namespace=~"probe-.*", name=~"refuse-.*"}[15m])
+                  ),
+                  "controller", "externalsecret", "", "")
+              )
+              or
+              sum by (k8s_cluster_name, k8s_namespace_name, controller) (
+                increase(controller_runtime_reconcile_errors_total{namespace="external-secrets"}[15m])
+              )
+            ) > 0.5
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: "External Secrets controller {{ $labels.controller }} keeps failing to reconcile"
+            description: >-
+              The {{ $labels.controller }} controller has recorded reconcile
+              errors for 15m. Read the operator's log
+              for the object and the error; the not-Ready alerts name the
+              objects that are affected.
+        # Calls to the secret provider's API that fail.
+        #
+        # `externalsecret_provider_api_calls_count` carries `provider`, `call`
+        # and `status` (`success` or `error`). Same shape as the rule above:
+        # the errors must keep arriving for `for`.
+        - alert: ESOProviderAPIErrors
+          # The metric has no per-object label, so the expected failures'
+          # sync errors are subtracted from their provider's calls only.
+          expr: >-
+            (
+              (
+                sum by (k8s_cluster_name, k8s_namespace_name, provider) (
+                  increase(externalsecret_provider_api_calls_count{status="error"}[10m])
+                )
+                - label_replace(
+                  sum by (k8s_cluster_name, k8s_namespace_name) (
+                    increase(externalsecret_sync_calls_error{namespace="external-secrets", exported_namespace=~"probe-.*", name=~"refuse-.*"}[10m])
+                  ),
+                  "provider", "AWS/ParameterStore", "", "")
+              )
+              or
+              sum by (k8s_cluster_name, k8s_namespace_name, provider) (
+                increase(externalsecret_provider_api_calls_count{status="error"}[10m])
+              )
+            ) > 0.5
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Calls to the {{ $labels.provider }} secret provider keep failing"
+            description: >-
+              API calls to the provider {{ $labels.provider }} have kept
+              failing for 10m: the provider is
+              unreachable or throttling, or has rejected the operator's
+              credentials. ExternalSecrets that read from it go stale.
+        # A work queue that does not drain.
+        - alert: ESOWorkqueueStuck
+          expr: >-
+            max by (k8s_cluster_name, k8s_namespace_name, name) (workqueue_depth{namespace="external-secrets"}) > 0
+          for: 30m
+          labels:
+            severity: warning
+          annotations:
+            summary: "External Secrets work queue {{ $labels.name }} has not drained for 30m"
+            description: >-
+              The queue {{ $labels.name }} has held items for
+              30m: secret delivery is delayed. The operator is
+              slower than the changes arriving, or a worker is stuck.
+        # The deadman for the rules above: nothing in the operator's
+        # namespace is scraped (the chart's `serviceMonitor.enabled` is off,
+        # the pods are gone, the scrape is blocked).
+        - alert: ESOMetricsAbsent
+          expr: >-
+            (group by (k8s_cluster_name) (max_over_time(up{namespace="external-secrets", k8s_cluster_name!=""}[1d])) unless group by (k8s_cluster_name) (up{namespace="external-secrets", k8s_cluster_name!=""})) or ((group by (k8s_cluster_name) (max_over_time(up{namespace="external-secrets", k8s_cluster_name=""}[1d])) unless ignoring (k8s_cluster_name) group by (k8s_cluster_name) (max_over_time(up{namespace="external-secrets", k8s_cluster_name!=""}[1d]))) unless ignoring (k8s_cluster_name) group by (k8s_cluster_name) (up{namespace="external-secrets"})) or (absent(up{namespace="external-secrets"}) unless on() group(max_over_time(up{namespace="external-secrets"}[1d])))
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: "No External Secrets target has been scraped for 15m{{ with $labels.k8s_cluster_name }} on cluster {{ . }}{{ end }}"
+            description: >-
+              up{namespace="external-secrets"} has not been seen in 15m{{ with $labels.k8s_cluster_name }} on cluster {{ . }}{{ end }},
+              so none of the External Secrets rules can fire. Check that the
+              operator chart's `serviceMonitor.enabled` is on and the pods are
+              running.

@@ -901,6 +901,19 @@ groups:
     # `pendingPods.keepClusterLabel`). Not applied to the `absent` alerts, which always keep their own cluster
     # label (`absentLookback`).
     keepClusterLabel: false
+    # -- ExternalSecrets that fail on purpose (probes that prove a refusal),
+    # unset by default. `namespace` and `name` are anchored regular
+    # expressions over the object; both must match. Matching objects are
+    # left out of ESOExternalSecretNotReady, and their sync errors are
+    # subtracted from the externalsecret controller's in ESOReconcileErrors.
+    # `provider` (optional, the `provider` label of
+    # externalsecret_provider_api_calls_count) also subtracts them from that
+    # provider's errors in ESOProviderAPIErrors, whose metric has no
+    # per-object label. Keep the pattern narrow.
+    # expectedFailures:
+    #   namespace: probe-.*
+    #   name: probe-.*
+    #   provider: AWS/ParameterStore
 
   # AWS Controllers for Kubernetes (one controller Deployment per AWS
   # service, each in its own namespace, scraped by a PodMonitor).

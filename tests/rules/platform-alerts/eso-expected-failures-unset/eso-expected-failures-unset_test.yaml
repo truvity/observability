@@ -1,0 +1,54 @@
+# groups.eso.expectedFailures unset: nothing is left out, whatever its name.
+rule_files:
+- rules.yaml
+evaluation_interval: 1m
+tests:
+- name: a probe alerts like any other ExternalSecret
+  interval: 1m
+  input_series:
+  - series: 'externalsecret_status_condition{k8s_cluster_name="a",namespace="external-secrets",k8s_namespace_name="external-secrets",exported_namespace="probe-a",name="refuse-1",condition="Ready",status="False"}'
+    values: 1x60
+  - series: 'externalsecret_sync_calls_error{k8s_cluster_name="a",namespace="external-secrets",k8s_namespace_name="external-secrets",exported_namespace="probe-a",name="refuse-1"}'
+    values: 1+1x60
+  - series: 'controller_runtime_reconcile_errors_total{k8s_cluster_name="a",namespace="external-secrets",k8s_namespace_name="external-secrets",controller="externalsecret"}'
+    values: 1+1x60
+  - series: 'externalsecret_provider_api_calls_count{k8s_cluster_name="a",namespace="external-secrets",k8s_namespace_name="external-secrets",provider="AWS/ParameterStore",call="GetParameter",status="error"}'
+    values: 1+1x60
+  alert_rule_test:
+  - eval_time: 45m
+    groupname: platform-alerts.eso
+    alertname: ESOExternalSecretNotReady
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        k8s_cluster_name: a
+        k8s_namespace_name: probe-a
+        exported_namespace: probe-a
+        name: refuse-1
+      exp_annotations:
+        summary: ExternalSecret probe-a/refuse-1 has not been Ready for 15m
+        description: 'The ExternalSecret is not syncing: the Kubernetes Secret it owns is stale or was never created. `kubectl describe externalsecret` shows the reason: a missing remote key, a store that denies the read, or a template that does not render.'
+  - eval_time: 45m
+    groupname: platform-alerts.eso
+    alertname: ESOReconcileErrors
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        k8s_cluster_name: a
+        k8s_namespace_name: external-secrets
+        controller: externalsecret
+      exp_annotations:
+        summary: External Secrets controller externalsecret keeps failing to reconcile
+        description: 'The externalsecret controller has recorded reconcile errors for 15m. Read the operator''s log for the object and the error; the not-Ready alerts name the objects that are affected.'
+  - eval_time: 45m
+    groupname: platform-alerts.eso
+    alertname: ESOProviderAPIErrors
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        k8s_cluster_name: a
+        k8s_namespace_name: external-secrets
+        provider: AWS/ParameterStore
+      exp_annotations:
+        summary: Calls to the AWS/ParameterStore secret provider keep failing
+        description: 'API calls to the provider AWS/ParameterStore have kept failing for 10m: the provider is unreachable or throttling, or has rejected the operator''s credentials. ExternalSecrets that read from it go stale.'
