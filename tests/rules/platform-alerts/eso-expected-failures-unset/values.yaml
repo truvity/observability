@@ -1,0 +1,12 @@
+# groups.eso without expectedFailures: a probe alerts like anything else.
+groups:
+  backups:
+    enabled: false
+  writePath:
+    enabled: false
+  volumes:
+    enabled: false
+  storeLimits:
+    enabled: false
+  eso:
+    enabled: true

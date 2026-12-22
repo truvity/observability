@@ -564,7 +564,17 @@
             "providerErrors": { "$ref": "#/definitions/windowedRule" },
             "workqueueFor": { "$ref": "#/definitions/duration" },
             "absentFor": { "$ref": "#/definitions/duration" },
-            "keepClusterLabel": { "type": "boolean" }
+            "keepClusterLabel": { "type": "boolean" },
+            "expectedFailures": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["namespace", "name"],
+              "properties": {
+                "namespace": { "type": "string", "minLength": 1 },
+                "name": { "type": "string", "minLength": 1 },
+                "provider": { "type": "string", "minLength": 1 }
+              }
+            }
           }
         },
         "envoyRoutes": {

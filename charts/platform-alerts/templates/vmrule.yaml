@@ -1811,6 +1811,14 @@ spec:
     {{- $g := .Values.groups.eso }}
     {{- $gns := $g.namespace }}
     {{- $omit := ternary $.Values.clusterLabel "" (and $g.keepClusterLabel (ne $.Values.clusterLabel "")) }}
+    {{- /* ExternalSecrets that fail on purpose (`expectedFailures`). $efSel
+           selects their series; $efBy is $bn without its trailing comma. */}}
+    {{- $ef := $g.expectedFailures }}
+    {{- $efSel := "" }}
+    {{- if $ef }}
+    {{- $efSel = printf `namespace="%s", exported_namespace=~%s, name=~%s` $gns (quote $ef.namespace) (quote $ef.name) }}
+    {{- end }}
+    {{- $efBy := trimSuffix ", " $bn }}
     - name: platform-alerts.eso
       interval: {{ .Values.interval }}
       rules:
@@ -1907,6 +1915,10 @@ spec:
             max by ({{ $c }}exported_namespace, name) (
               externalsecret_status_condition{condition="Ready", status="False"}
             ) == 1
+            {{- if $ef }}
+            unless on ({{ $c }}exported_namespace, name)
+            externalsecret_status_condition{ {{- $efSel -}} }
+            {{- end }}
           for: {{ $g.notReadyFor }}
           labels:
             {{- include "platform-alerts.labels" (dict "root" $ "ns" $nsE "severity" $g.warningSeverity "omit" $omit) | nindent 12 }}
@@ -1961,10 +1973,34 @@ spec:
         # window means one isolated error never fires: errors must keep
         # arriving.
         - alert: ESOReconcileErrors
+          {{- if $ef }}
+          # The expected failures' own errors are subtracted from the
+          # externalsecret controller's total; `or` keeps the plain total
+          # for every other controller, and for this one while there is
+          # nothing to subtract.
+          expr: >-
+            (
+              (
+                sum by ({{ $bn }}controller) (
+                  increase(controller_runtime_reconcile_errors_total{namespace="{{ $gns }}"}[{{ $g.reconcileErrors.window }}])
+                )
+                - label_replace(
+                  sum by ({{ $efBy }}) (
+                    increase(externalsecret_sync_calls_error{ {{- $efSel -}} }[{{ $g.reconcileErrors.window }}])
+                  ),
+                  "controller", "externalsecret", "", "")
+              )
+              or
+              sum by ({{ $bn }}controller) (
+                increase(controller_runtime_reconcile_errors_total{namespace="{{ $gns }}"}[{{ $g.reconcileErrors.window }}])
+              )
+            ) > 0.5
+          {{- else }}
           expr: >-
             sum by ({{ $bn }}controller) (
               increase(controller_runtime_reconcile_errors_total{namespace="{{ $gns }}"}[{{ $g.reconcileErrors.window }}])
             ) > 0
+          {{- end }}
           for: {{ $g.reconcileErrors.for }}
           labels:
             {{- include "platform-alerts.labels" (dict "root" $ "severity" $g.warningSeverity "omit" $omit) | nindent 12 }}
@@ -1982,10 +2018,32 @@ spec:
         # and `status` (`success` or `error`). Same shape as the rule above:
         # the errors must keep arriving for `for`.
         - alert: ESOProviderAPIErrors
+          {{- if and $ef $ef.provider }}
+          # The metric has no per-object label, so the expected failures'
+          # sync errors are subtracted from their provider's calls only.
+          expr: >-
+            (
+              (
+                sum by ({{ $bn }}provider) (
+                  increase(externalsecret_provider_api_calls_count{status="error"}[{{ $g.providerErrors.window }}])
+                )
+                - label_replace(
+                  sum by ({{ $efBy }}) (
+                    increase(externalsecret_sync_calls_error{ {{- $efSel -}} }[{{ $g.providerErrors.window }}])
+                  ),
+                  "provider", {{ quote $ef.provider }}, "", "")
+              )
+              or
+              sum by ({{ $bn }}provider) (
+                increase(externalsecret_provider_api_calls_count{status="error"}[{{ $g.providerErrors.window }}])
+              )
+            ) > 0.5
+          {{- else }}
           expr: >-
             sum by ({{ $bn }}provider) (
               increase(externalsecret_provider_api_calls_count{status="error"}[{{ $g.providerErrors.window }}])
             ) > 0
+          {{- end }}
           for: {{ $g.providerErrors.for }}
           labels:
             {{- include "platform-alerts.labels" (dict "root" $ "severity" $g.warningSeverity "omit" $omit) | nindent 12 }}
