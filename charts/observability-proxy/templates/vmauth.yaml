@@ -110,6 +110,10 @@ spec:
   Both halves of that are invisible in a rendered manifest, which is why
   tests/pruned/ and TestRenderedObjectsSurviveTheCRDs exist.
   */}}
+  {{- /* Left out when empty: a server-side apply of `extraArgs: {}` over an
+       object that had a flag stores null, which the CRD refuses. */}}
+  {{- with .Values.vmauth.extraArgs }}
   extraArgs:
-    {{- toYaml .Values.vmauth.extraArgs | nindent 4 }}
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
 {{- end }}

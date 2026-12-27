@@ -190,5 +190,6 @@ func TestTheProxyDoesNotLogRefusedTokensByDefault(t *testing.T) {
 		return out
 	}
 	assert.NotContains(t, render(), flag)
+	assert.NotContains(t, render(), "extraArgs:", "an empty extraArgs must be left out: applied over a VMAuth that had a flag, it is refused as null")
 	assert.Contains(t, render("--set-string", "vmauth.extraArgs."+flag+"=true"), flag+`: "true"`)
 }

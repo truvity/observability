@@ -4,6 +4,10 @@ Prose bullets, written for the consumer: what changes in the render, what
 must be done first, and whether a default moved. Newest first, one
 `## vX.Y.Z` heading per tag.
 
+## v0.119.3
+
+- **Fixed** `observability-proxy`: an empty `vmauth.extraArgs` (the default since v0.119.2) no longer renders `extraArgs: {}`. A server-side apply of that over a VMAuth that had a flag stored `null`, and the API server refused the whole object (`spec.extraArgs in body must be of type object: "null"`), so an upgrade from an earlier version kept the old proxy, with `logInvalidAuthTokens` still on. New installations were not affected. The key is now left out when it is empty. Every `observability-proxy` golden without flags loses the two lines. No new keys.
+
 ## v0.119.2
 
 - **Behaviour change** `observability-proxy`: `vmauth.extraArgs` now defaults to `{}`, so vmauth's `logInvalidAuthTokens` is off. With the flag on, vmauth wrote the whole refused token into its log and into the body of the 401. Refused requests now get `Unauthorized`, and vmauth no longer logs them or the reason (expired, issuer, signature); they are still counted in `vmauth_http_request_errors_total{reason="invalid_auth_token"}`. An installation that sets the flag itself keeps it. Tokens already written to a log store stay there until its retention removes them: treat access to those logs accordingly. Every `observability-proxy` golden moves by this flag. No new keys.

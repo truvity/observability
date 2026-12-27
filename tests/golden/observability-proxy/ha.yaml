@@ -82,8 +82,6 @@ spec:
       app.kubernetes.io/part-of: observability-stack
       app.kubernetes.io/instance: observability-stack
   userNamespaceSelector: {}
-  extraArgs:
-    {}
 
 ---
 # Source: observability-proxy/templates/vmusers.yaml
