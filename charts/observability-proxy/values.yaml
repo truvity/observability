@@ -113,11 +113,22 @@ vmauth:
       memory: 512Mi
     limits:
       memory: 512Mi
-  # -- Extra flags for vmauth. `logInvalidAuthTokens` is on by default: a
-  # rejected token that logs nothing is an access problem nobody can
-  # diagnose, and the log line carries no token material.
-  extraArgs:
-    logInvalidAuthTokens: "true"
+  # -- Extra flags for vmauth; none by default.
+  #
+  # Leave `logInvalidAuthTokens` off. With it on, vmauth writes the whole
+  # refused token into its log and into the body of the 401 (checked in the
+  # v1.152.0 source): an expired token, or a valid one that no user here
+  # matches, is then readable by whoever reads the logs. With it off the
+  # caller gets `Unauthorized` and vmauth logs nothing about the refusal.
+  #
+  # To investigate a refused sign-in, read
+  # `vmauth_http_request_errors_total{reason="invalid_auth_token"}`, which
+  # counts refused tokens with the flag on or off (a request with no
+  # credentials at all is not counted). It says how often, not why: for why,
+  # decode the caller's own token and compare its issuer, expiry and claims
+  # with `tenancy`. Setting the flag to `"true"` for a while also logs the
+  # reason, and the token with it.
+  extraArgs: {}
   # -- Paths the proxy must never forward, as regular expressions matched
   # against the request path.
   #

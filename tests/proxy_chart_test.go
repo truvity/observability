@@ -175,3 +175,20 @@ func TestProxyChartValuesAreTheStacksValues(t *testing.T) {
 	assert.Equal(t, []string{"enabled"}, keysOf(stack["vmauth"].(map[string]any)), "the stack keeps only the proxy switch of `vmauth`")
 	assert.NotContains(t, stack["networkPolicy"].(map[string]any)["properties"], "proxyFrom", "the proxy's policy is observability-proxy's")
 }
+
+// With `logInvalidAuthTokens` on, vmauth writes the whole refused token into
+// its log and into the body of the 401, so the chart's defaults must not turn
+// it on. An installation that sets it still gets it.
+func TestTheProxyDoesNotLogRefusedTokensByDefault(t *testing.T) {
+	const flag = "logInvalidAuthTokens"
+	values := filepath.Join("cases", "observability-proxy", "minimal", "values.yaml")
+	render := func(args ...string) string {
+		out, stderr, err := helmTemplate(t, "observability-proxy", "observability-proxy", "default",
+			append([]string{"-f", values}, args...)...)
+		require.NoError(t, err, stderr)
+		require.Contains(t, out, "kind: VMAuth")
+		return out
+	}
+	assert.NotContains(t, render(), flag)
+	assert.Contains(t, render("--set-string", "vmauth.extraArgs."+flag+"=true"), flag+`: "true"`)
+}
