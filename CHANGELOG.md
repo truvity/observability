@@ -4,6 +4,10 @@ Prose bullets, written for the consumer: what changes in the render, what
 must be done first, and whether a default moved. Newest first, one
 `## vX.Y.Z` heading per tag.
 
+## v0.119.2
+
+- **Behaviour change** `observability-proxy`: `vmauth.extraArgs` now defaults to `{}`, so vmauth's `logInvalidAuthTokens` is off. With the flag on, vmauth wrote the whole refused token into its log and into the body of the 401. Refused requests now get `Unauthorized`, and vmauth no longer logs them or the reason (expired, issuer, signature); they are still counted in `vmauth_http_request_errors_total{reason="invalid_auth_token"}`. An installation that sets the flag itself keeps it. Tokens already written to a log store stay there until its retention removes them: treat access to those logs accordingly. Every `observability-proxy` golden moves by this flag. No new keys.
+
 ## v0.119.1
 
 - `platform-alerts` new `groups.eso.expectedFailures: {namespace, name, provider}` (unset by default, no render change): ExternalSecrets that fail on purpose, such as probes that prove a refusal, no longer fire `ESOExternalSecretNotReady`, and their sync errors are subtracted in `ESOReconcileErrors` (controller `externalsecret`) and, with `provider` set, in `ESOProviderAPIErrors` for that provider. Anything failing beside them still fires.

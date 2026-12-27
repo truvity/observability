@@ -24,5 +24,4 @@ tenancy:
         allNamespaces: true
 vmauth:
   extraArgs:
-    logInvalidAuthTokens: 'true'
     mergeQueryArgs: extra_filters

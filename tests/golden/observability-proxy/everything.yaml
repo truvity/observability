@@ -86,7 +86,6 @@ spec:
       app.kubernetes.io/instance: observability-proxy
   userNamespaceSelector: {}
   extraArgs:
-    logInvalidAuthTokens: "true"
     maxConcurrentRequests: "500"
 
 ---

@@ -444,7 +444,7 @@ spec:
       app.kubernetes.io/instance: observability-stack
   userNamespaceSelector: {}
   extraArgs:
-    logInvalidAuthTokens: "true"
+    {}
 
 ---
 # Source: observability-proxy/templates/vmusers.yaml
