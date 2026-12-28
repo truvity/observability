@@ -1339,6 +1339,31 @@ endpoints as the log store, but they are undocumented for it, and a backup
 built on an endpoint the vendor has not documented is a backup that can
 stop working in a patch release.
 
+### The trace store's backup drops spans while it runs
+
+**Warning.** Between the detach and the attach, the partitions are not in the
+store. A span that arrives for a detached day is dropped, not queued: the
+write is answered as usual, so the writer does not send it again. This happens
+on **every** run, for as long as the second copy takes, and today's partition
+is one of those detached. Queries do not see the detached days either.
+
+The store logs a dropped row (throttled, so a line is not a count) as:
+
+```
+skipping log entry because it cannot be saved into inactive per-day partition
+```
+
+The wording says "log entry" because the trace store is built on the log
+store's storage. Weigh this before turning `backup.traces.enabled` on, or
+choose the schedule for a quiet hour.
+
+What the job does guarantee is that the partitions come back. It attaches them
+on every exit, a failed copy or detach and a TERM (deadline, node drain)
+included, and it begins by attaching whatever an earlier run left detached, as
+one killed outright (out of memory) does. It fails when a partition is still
+not attached, and names it. Until that next run, a partition left detached by
+a killed run stays detached unless the store restarts.
+
 ## The refusals: `observability-emitters`
 
 Each with a fixture under `tests/invalid/observability-emitters/` that is

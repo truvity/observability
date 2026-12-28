@@ -556,14 +556,58 @@ spec:
                   # REFUSE AN EMPTY SOURCE, before anything is deleted at
                   # the destination.
                   test -n "$(ls -A /storage/partitions)" || { echo "the trace store has no partitions; refusing to sync an empty source over the backup" >&2; exit 1; }
-                  rclone sync /storage/partitions "$DESTINATION" --checksum
+                  # WHILE A PARTITION IS DETACHED, spans that arrive for
+                  # its day are dropped. What follows only makes sure the
+                  # partitions come back: on every exit, and at the start
+                  # for what a killed run left behind.
+                  attached() {
+                    case "$(wget -q -O- --header="$auth" --post-data='' "$STORE_URL/internal/partition/list" || true)" in
+                      *"\"$1\""*) return 0 ;;
+                    esac
+                    return 1
+                  }
+                  attach_all() {
+                    failed=0
+                    for p in $(ls /storage/partitions); do
+                      attached "$p" && continue
+                      wget -q -O- --header="$auth" --post-data='' "$STORE_URL/internal/partition/attach?name=$p" \
+                        || attached "$p" \
+                        || { echo "partition $p is not attached" >&2; failed=1; }
+                    done
+                    return "$failed"
+                  }
+                  pid=""
+                  finish() {
+                    rc=$?
+                    trap '' TERM INT
+                    if [ -n "$pid" ]; then
+                      kill "$pid" 2>/dev/null || true
+                      wait "$pid" 2>/dev/null || true
+                    fi
+                    attach_all || { [ "$rc" -ne 0 ] || rc=1; }
+                    exit "$rc"
+                  }
+                  # This shell is PID 1, which ignores a signal it has no
+                  # trap for, and a trap waits for a foreground command to
+                  # end. So each copy runs in the background under `wait`,
+                  # which TERM interrupts, and the attach does not have to
+                  # fit a whole copy into the pod's grace period.
+                  copy() {
+                    rclone sync /storage/partitions "$DESTINATION" --checksum &
+                    pid=$!
+                    wait "$pid"
+                    pid=""
+                  }
+                  trap finish EXIT
+                  trap 'exit 143' TERM INT
+                  left=0
+                  attach_all || left=1
+                  copy
+                  test "$left" -eq 0 || exit 1
                   for p in $(ls /storage/partitions); do
                     wget -q -O- --header="$auth" --post-data='' "$STORE_URL/internal/partition/detach?name=$p"
                   done
-                  rclone sync /storage/partitions "$DESTINATION" --checksum
-                  for p in $(ls /storage/partitions); do
-                    wget -q -O- --header="$auth" --post-data='' "$STORE_URL/internal/partition/attach?name=$p"
-                  done
+                  copy
                   {{- end }}
           volumes:
             - name: store

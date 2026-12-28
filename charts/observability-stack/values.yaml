@@ -1351,6 +1351,13 @@ backup:
       name: ""
       annotations: {}
   traces:
+    # -- WARNING: while the second copy runs, the partitions are detached and
+    # spans that arrive are DROPPED, on every run. The job attaches the
+    # partitions again on every exit, and at the start of the next run when
+    # one was killed; it cannot bring the dropped spans back. The store logs
+    # each drop as `skipping log entry because it cannot be saved into
+    # inactive per-day partition`. docs/safety.md, "The trace store's
+    # backup drops spans while it runs".
     enabled: false
     schedule: "57 * * * *"
     # -- `<destination>/<prefix>`. See `backup.metrics.prefix`.
