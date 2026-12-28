@@ -111,6 +111,57 @@ flowchart LR
   label. It guards voluntary disruption (drains, upgrades); a zone loss
   takes a replica regardless.
 
+## A store that runs once
+
+The pair holds every enabled store unless `ha.stores` says otherwise. To keep
+metrics and logs twice and traces once, for instance:
+
+```yaml
+ha:
+  enabled: true
+  stores: [metrics, logs]
+  peer:
+    metrics: http://vmsingle-replica-victoria-metrics-k8s-stack.observability.svc:8428
+    logs: http://replica-victoria-logs-single-server.observability.svc:9428
+```
+
+**Peer** means the same store in the other release: the address the proxy
+falls over to and, for metrics and logs, the store the second vmalert
+evaluates. A store left out has no peer. In the primary it keeps running as it
+would in a single install, and it loses what the pair gave it:
+
+- reads have one backend, so losing its zone takes it away until the zone
+  returns;
+- no `ha.peer` address (refused if set), no required zone spread or replica
+  label, no pair PodDisruptionBudget and no divergence rule;
+- for logs, no `-peer` logs vmalert.
+
+In the replica release the store is turned off (`victoria-traces-single.enabled:
+false`); left on, the render is refused, because nothing would read it.
+`ha.stores` takes the same value in both releases, and in the
+`observability-proxy` and `observability-alerting` releases, which mirror `ha`.
+`metrics` is always in it: the replica is built on its metrics store.
+
+**The writers must follow.** `remote.replicas` of
+`charts/observability-emitters` sends every signal in `remote.signals` to
+every destination, and that chart cannot see the stores' values. Leave the
+signal out of `remote.signals` and name its one destination by hand, or its
+exporter to the replica queues data for a store that is not there:
+
+```yaml
+remote:
+  signals: [metrics, logs]
+otlp:
+  destinations:
+    traces:
+      - name: zone-a
+        url: https://write-a.example.private
+        tokenSecret: {name: write-token-a, key: token}
+```
+
+With `logs` left out, `victoria-logs-collector.remoteWrite` likewise holds
+the one entry for the primary.
+
 ## Zone spread, and what a zone loss costs
 
 A zonal volume (an EBS volume, for instance) pins its replica to the zone it

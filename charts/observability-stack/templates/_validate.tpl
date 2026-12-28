@@ -207,6 +207,21 @@ and refuses instead (the rule for every mirror here).
 {{- $logs := index .Values "victoria-logs-single" -}}
 {{- $traces := index .Values "victoria-traces-single" -}}
 {{- $peer := $haCfg.peer -}}
+{{- /* `ha.stores`: a store left out runs once, in the primary. */ -}}
+{{- $pairLogs := include "observability-stack.ha.paired" (list . "logs") -}}
+{{- $pairTraces := include "observability-stack.ha.paired" (list . "traces") -}}
+{{- if not (include "observability-stack.ha.paired" (list . "metrics")) -}}
+{{- fail "observability-stack: `ha.stores` does not name `metrics`. The replica release is built on its metrics store and the second vmalert evaluates against it, so a pair without one is not supported. Add `metrics` to `ha.stores`, or remove `ha.stores` to pair every enabled store." -}}
+{{- end -}}
+{{- range $s := $haCfg.stores -}}
+{{- if or (and (eq $s "logs") (not $logs.enabled)) (and (eq $s "traces") (not $traces.enabled)) -}}
+{{- if eq $mode "full" -}}
+{{- fail (printf "observability-stack: `ha.stores` names `%s` but the %s store is off here. Turn `victoria-%s-single.enabled` on, or remove `%s` from `ha.stores`." $s $s $s $s) -}}
+{{- else -}}
+{{- fail (printf "observability-stack: `ha.stores` names `%s` but the %s store is off in this `mode: replica` release, so the primary would fall over to nothing. Turn `victoria-%s-single.enabled` on, or remove `%s` from `ha.stores` in both releases." $s $s $s $s) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
 {{- if eq $mode "full" -}}
 {{- $eff := include "observability-stack.effectiveEnabled" . | fromYaml -}}
 {{- if not $eff.vmauth -}}
@@ -215,11 +230,17 @@ and refuses instead (the rule for every mirror here).
 {{- if and ($vmks.enabled) ($vmks.vmsingle).enabled (not $peer.metrics) -}}
 {{- fail "observability-stack: `ha.enabled` is true but `ha.peer.metrics` is empty. The proxy needs the other release's metrics store (`http://<service>.<namespace>.svc:8428`) to fall over to, and the second vmalert needs it to evaluate against." -}}
 {{- end -}}
-{{- if and $logs.enabled (not $peer.logs) -}}
-{{- fail "observability-stack: `ha.enabled` is true but `ha.peer.logs` is empty. Name the other release's log store (`http://<service>.<namespace>.svc:9428`), or turn the log store off in both releases." -}}
+{{- if and $logs.enabled $pairLogs (not $peer.logs) -}}
+{{- fail "observability-stack: `ha.enabled` is true but `ha.peer.logs` is empty. Name the other release's log store (`http://<service>.<namespace>.svc:9428`), leave `logs` out of `ha.stores` to run it once, or turn the log store off in both releases." -}}
 {{- end -}}
-{{- if and $traces.enabled (not $peer.traces) -}}
-{{- fail "observability-stack: `ha.enabled` is true but `ha.peer.traces` is empty. Name the other release's trace store (`http://<service>.<namespace>.svc:10428`), or turn the trace store off in both releases." -}}
+{{- if and $traces.enabled $pairTraces (not $peer.traces) -}}
+{{- fail "observability-stack: `ha.enabled` is true but `ha.peer.traces` is empty. Name the other release's trace store (`http://<service>.<namespace>.svc:10428`), leave `traces` out of `ha.stores` to run it once, or turn the trace store off in both releases." -}}
+{{- end -}}
+{{- if and $logs.enabled (not $pairLogs) $peer.logs -}}
+{{- fail "observability-stack: `ha.peer.logs` is set but `ha.stores` leaves `logs` out, so the log store runs once. Clear `ha.peer.logs`, or add `logs` to `ha.stores`." -}}
+{{- end -}}
+{{- if and $traces.enabled (not $pairTraces) $peer.traces -}}
+{{- fail "observability-stack: `ha.peer.traces` is set but `ha.stores` leaves `traces` out, so the trace store runs once. Clear `ha.peer.traces`, or add `traces` to `ha.stores`." -}}
 {{- end -}}
 {{- if and (not $logs.enabled) $peer.logs -}}
 {{- fail "observability-stack: `ha.peer.logs` is set but the log store is off here. Both releases of a pair run the same stores; turn it off in both and clear the address." -}}
@@ -231,22 +252,31 @@ and refuses instead (the rule for every mirror here).
 {{- if or $peer.metrics $peer.logs $peer.traces -}}
 {{- fail "observability-stack: `ha.peer` is set on a `mode: replica` release. The replica is read by the primary, which names it; the replica names nobody. Clear it." -}}
 {{- end -}}
+{{- if and $logs.enabled (not $pairLogs) -}}
+{{- fail "observability-stack: `mode` is \"replica\" and `ha.stores` leaves `logs` out, but `victoria-logs-single.enabled` is true. A store that runs once lives in the primary; nothing would read this one. Set `victoria-logs-single.enabled: false`, or add `logs` to `ha.stores` in both releases." -}}
 {{- end -}}
-{{- /* The same spread and the same label on every enabled store, either role. */ -}}
+{{- if and $traces.enabled (not $pairTraces) -}}
+{{- fail "observability-stack: `mode` is \"replica\" and `ha.stores` leaves `traces` out, but `victoria-traces-single.enabled` is true. A store that runs once lives in the primary; nothing would read this one. Set `victoria-traces-single.enabled: false`, or add `traces` to `ha.stores` in both releases." -}}
+{{- end -}}
+{{- end -}}
+{{- /* The same spread and the same label on every paired store, either role. */ -}}
 {{- if and $vmks.enabled ($vmks.vmsingle).enabled -}}
 {{- include "observability-stack.validate.pairSpread" (list . "metrics" "victoria-metrics-k8s-stack.vmsingle.spec" (($vmks.vmsingle).spec | default dict).podMetadata (($vmks.vmsingle).spec | default dict).topologySpreadConstraints) -}}
 {{- end -}}
-{{- if $logs.enabled -}}
+{{- if and $logs.enabled $pairLogs -}}
 {{- include "observability-stack.validate.pairSpread" (list . "logs" "victoria-logs-single.server" ($logs.server | default dict).podLabels ($logs.server | default dict).topologySpreadConstraints) -}}
 {{- include "observability-stack.validate.pairReplicaLabel" (list . "victoria-logs-single.server.serviceMonitor" (($logs.server | default dict).serviceMonitor | default dict)) -}}
 {{- end -}}
-{{- if $traces.enabled -}}
+{{- if and $traces.enabled $pairTraces -}}
 {{- include "observability-stack.validate.pairSpread" (list . "traces" "victoria-traces-single.server" ($traces.server | default dict).podLabels ($traces.server | default dict).topologySpreadConstraints) -}}
 {{- include "observability-stack.validate.pairReplicaLabel" (list . "victoria-traces-single.server.serviceMonitor" (($traces.server | default dict).serviceMonitor | default dict)) -}}
 {{- end -}}
 {{- else -}}
 {{- if or $haCfg.peer.metrics $haCfg.peer.logs $haCfg.peer.traces -}}
 {{- fail "observability-stack: `ha.peer` is set but `ha.enabled` is not true. Nothing would read it; set `ha.enabled: true` (with `zones`), or clear `ha.peer`." -}}
+{{- end -}}
+{{- if $haCfg.stores -}}
+{{- fail "observability-stack: `ha.stores` is set but `ha.enabled` is not true. Nothing would read it; set `ha.enabled: true` (with `zones`), or remove `ha.stores`." -}}
 {{- end -}}
 {{- if .Values.selfAlerts.divergence.enabled -}}
 {{- fail "observability-stack: `selfAlerts.divergence.enabled` is true but `ha.enabled` is not. The rule compares the two stores of a pair; a single install has one." -}}

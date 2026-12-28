@@ -1,0 +1,3 @@
+# expect: `ha.stores` is set but `ha.enabled` is not true
+ha:
+  stores: [metrics, logs]

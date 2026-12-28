@@ -329,6 +329,20 @@
                 "b"
               ]
             },
+            "stores": {
+              "type": "array",
+              "description": "The stores the pair holds. Unset: every enabled store. `metrics` must be in it; a store left out runs once, in the primary.",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "enum": [
+                  "metrics",
+                  "logs",
+                  "traces"
+                ]
+              }
+            },
             "peer": {
               "type": "object",
               "additionalProperties": false,

@@ -88,10 +88,10 @@ spec:
         {{- $matchers := ternary (printf ", %s" $sa.divergence.metrics.matchers) "" (ne $sa.divergence.metrics.matchers "") }}
         {{- $stores = append $stores (dict "alert" "Metric" "name" "metrics" "metric" $sa.divergence.metrics.metric "matchers" $matchers) }}
         {{- end }}
-        {{- if (index .Values "victoria-logs-single").enabled }}
+        {{- if and (index .Values "victoria-logs-single").enabled (include "observability-stack.ha.paired" (list . "logs")) }}
         {{- $stores = append $stores (dict "alert" "Log" "name" "log" "metric" $sa.divergence.logs.metric "matchers" "") }}
         {{- end }}
-        {{- if (index .Values "victoria-traces-single").enabled }}
+        {{- if and (index .Values "victoria-traces-single").enabled (include "observability-stack.ha.paired" (list . "traces")) }}
         {{- $stores = append $stores (dict "alert" "Trace" "name" "trace" "metric" $sa.divergence.traces.metric "matchers" "") }}
         {{- end }}
         {{- range $s := $stores }}

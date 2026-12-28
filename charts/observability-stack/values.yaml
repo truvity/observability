@@ -135,10 +135,20 @@ mode: full
 #                      and the peer vmalerts can reach
 #                      (`http://<service>.<namespace>.svc:<port>`):
 #                      `{metrics, logs, traces}`. Required on the primary
-#                      for every store that is enabled, refused on a
+#                      for every store the pair holds, refused on a
 #                      replica. Their credentials are this release's own
 #                      `storeCredentials`: the two releases of a pair share
 #                      one Secret.
+#     stores           which stores the pair holds: a list of `metrics`,
+#                      `logs`, `traces`. Unset: every enabled store.
+#                      `metrics` is always in it. A store left out runs
+#                      once, in the primary: it has no `peer` address, no
+#                      zone-spread or replica-label requirement, no
+#                      disruption budget, no divergence rule and (logs) no
+#                      second vmalert; it is off in the replica release; and
+#                      the writers send it to the primary only
+#                      (docs/high-availability.md, "A store that runs
+#                      once"). Same value in both releases.
 #
 # What the object turns on, on the primary: the proxy's read routes carry
 # both stores' addresses with `first_available` (this release's stores

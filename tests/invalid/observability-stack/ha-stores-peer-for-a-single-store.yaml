@@ -1,0 +1,13 @@
+# expect: `ha.peer.traces` is set but `ha.stores` leaves `traces` out
+# An address for a store that runs once would put a second backend behind
+# reads the pair does not hold.
+ha:
+  enabled: true
+  stores: [metrics, logs]
+  peer:
+    metrics: http://vmsingle-replica-victoria-metrics-k8s-stack.observability.svc:8428
+    logs: http://replica-victoria-logs-single-server.observability.svc:9428
+    traces: http://replica-vt-single-server.observability.svc:10428
+zones:
+  - example-1a
+  - example-1b
