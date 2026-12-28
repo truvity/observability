@@ -4,6 +4,10 @@ Prose bullets, written for the consumer: what changes in the render, what
 must be done first, and whether a default moved. Newest first, one
 `## vX.Y.Z` heading per tag.
 
+## v0.119.4
+
+- Dependency updates.
+
 ## v0.119.3
 
 - **Behaviour change** (fix) `observability-proxy`: an empty `vmauth.extraArgs` (the default since v0.119.2) no longer renders `extraArgs: {}`. A server-side apply of that over a VMAuth that had a flag stored `null`, and the API server refused the whole object (`spec.extraArgs in body must be of type object: "null"`), so an upgrade from an earlier version kept the old proxy, with `logInvalidAuthTokens` still on. New installations were not affected. The key is now left out when it is empty. Every `observability-proxy` golden without flags loses the two lines. No new keys.
