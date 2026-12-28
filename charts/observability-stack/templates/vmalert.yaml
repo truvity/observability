@@ -69,12 +69,13 @@ added, deliberately: Alertmanager groups and dedups by labels, so two
 alerters firing the same rule with the same labels page once, and a label
 that differed between them would page twice. Rules over data only one
 replica has (before the other was seeded) fire from that replica alone,
-and either firing is enough.
+and either firing is enough. A log store the pair does not hold
+(`ha.stores`) has one logs alerter and no twin.
 */}}
 {{- range $kind := list "metrics" "logs" }}
 {{- $isLogs := eq $kind "logs" }}
 {{- if or (not $isLogs) $root.Values.vmalert.logs.enabled }}
-{{- range $role := (ternary (list "primary" "peer") (list "primary") (eq $ha "true")) }}
+{{- range $role := (ternary (list "primary" "peer") (list "primary") (and (eq $ha "true") (eq (include "observability-stack.ha.paired" (list $root $kind)) "true"))) }}
 {{- $isPeer := eq $role "peer" }}
 {{- $storeMetrics := ternary $haPeer.metrics $metrics $isPeer }}
 {{- $storeLogs := ternary $haPeer.logs (include "observability-stack.logs.url" $root) $isPeer }}

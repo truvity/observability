@@ -1,0 +1,75 @@
+# The cluster's DNS suffix is an input, and this file sets it to a
+# neutral placeholder: a golden render is a tracked file in a public
+# repository, and the default suffix would put in-cluster names into one.
+global:
+  cluster:
+    dnsDomain: cluster.example.
+
+# The `ha` case with the pair chosen per store: metrics and logs are held by
+# both releases, the trace store runs once, here. So the trace store has no
+# peer address, no zone spread, no replica label, no disruption budget and no
+# divergence rule.
+ha:
+  enabled: true
+  stores: [metrics, logs]
+  peer:
+    metrics: http://vmsingle-replica-victoria-metrics-k8s-stack.observability.svc:8428
+    logs: http://replica-victoria-logs-single-server.observability.svc:9428
+zones:
+  - example-1a
+  - example-1b
+
+vmalert:
+  externalUrl: https://alerts.example.com
+
+alertmanager:
+  replicaCount: 2
+  watchdog:
+    secretName: example-watchdog-receiver
+    key: url
+
+notifications:
+  externalUrl: https://alerts.example.com
+  slack:
+    workspaces:
+      - {name: acme, appTokenSecret: {name: example-slack-bot, key: token}}
+  severities:
+    critical: {receiver: slack, channel: "#alerts-critical"}
+    warning: {receiver: slack, channel: "#alerts"}
+
+selfAlerts:
+  storeMemory:
+    enabled: true
+  divergence:
+    enabled: true
+
+victoria-metrics-k8s-stack:
+  vmsingle:
+    spec:
+      podMetadata:
+        labels:
+          observability.pair: observability-metrics
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels:
+              observability.pair: observability-metrics
+
+victoria-logs-single:
+  server:
+    podLabels:
+      observability.pair: observability-logs
+    topologySpreadConstraints:
+      - maxSkew: 1
+        topologyKey: topology.kubernetes.io/zone
+        whenUnsatisfiable: DoNotSchedule
+        labelSelector:
+          matchLabels:
+            observability.pair: observability-logs
+    serviceMonitor:
+      relabelings:
+        - action: replace
+          targetLabel: observability_replica
+          replacement: a

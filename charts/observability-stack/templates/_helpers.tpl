@@ -483,20 +483,31 @@ first and empty on every other install, so a template can gate on it.
 {{/*
 `ha`, normalised: null or the object (values.yaml, `ha`). Returned as YAML
 with every field present: `enabled` (the pair is on: only the object with
-`enabled: true`), `name`, `replica`, `peer.{metrics,logs,traces}`. Parse
-with `fromYaml`.
+`enabled: true`), `name`, `replica`, `stores` (empty: every enabled store),
+`peer.{metrics,logs,traces}`. Parse with `fromYaml`.
 */}}
 {{- define "observability-stack.ha" -}}
 {{- $ha := .Values.ha -}}
-{{- $out := dict "enabled" false "name" "observability" "replica" "" "peer" (dict "metrics" "" "logs" "" "traces" "") -}}
+{{- $out := dict "enabled" false "name" "observability" "replica" "" "stores" (list) "peer" (dict "metrics" "" "logs" "" "traces" "") -}}
 {{- if kindIs "map" $ha -}}
 {{- $_ := set $out "enabled" ($ha.enabled | default false) -}}
 {{- $_ := set $out "name" ($ha.name | default "observability") -}}
 {{- $_ := set $out "replica" ($ha.replica | default "") -}}
+{{- $_ := set $out "stores" ($ha.stores | default (list)) -}}
 {{- $peer := $ha.peer | default dict -}}
 {{- $_ := set $out "peer" (dict "metrics" ($peer.metrics | default "") "logs" ($peer.logs | default "") "traces" ($peer.traces | default "")) -}}
 {{- end -}}
 {{- toYaml $out -}}
+{{- end -}}
+
+{{/*
+"true" when the pair holds this store: `ha.stores` is unset, or names it.
+Says nothing about whether `ha` is on or the store enabled; callers gate on
+both. Arguments: (root, store).
+*/}}
+{{- define "observability-stack.ha.paired" -}}
+{{- $stores := (include "observability-stack.ha" (index . 0) | fromYaml).stores -}}
+{{- if or (not $stores) (has (index . 1) $stores) -}}true{{- end -}}
 {{- end -}}
 
 {{/*

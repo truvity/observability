@@ -1,7 +1,7 @@
 {{- /*
 The pair's PodDisruptionBudgets (`ha` on the primary).
 
-One per store, selecting the store pods of BOTH releases by the shared
+One per paired store (`ha.stores`), selecting the store pods of BOTH releases by the shared
 `observability.pair` label (`pair.name`, written into each store's pod
 labels in values, and refused when missing -- see
 `observability-stack.validate.pairSpread`). `maxUnavailable: 1` over a pair
@@ -24,7 +24,7 @@ zonal (docs/high-availability.md).
     "logs" (index .Values "victoria-logs-single").enabled
     "traces" (index .Values "victoria-traces-single").enabled }}
 {{- range $store := list "metrics" "logs" "traces" }}
-{{- if index $on $store }}
+{{- if and (index $on $store) (include "observability-stack.ha.paired" (list $root $store)) }}
 ---
 apiVersion: policy/v1
 kind: PodDisruptionBudget

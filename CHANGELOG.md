@@ -4,6 +4,10 @@ Prose bullets, written for the consumer: what changes in the render, what
 must be done first, and whether a default moved. Newest first, one
 `## vX.Y.Z` heading per tag.
 
+## v0.120.0
+
+- `observability-stack`, `observability-proxy` and `observability-alerting`: new `ha.stores` (unset by default, no render change): which stores a high-availability pair holds, so that for instance metrics and logs are kept twice and traces once. A store left out runs once, in the primary, with no `ha.peer` address, zone spread, replica label, pair PodDisruptionBudget or divergence rule, and for logs no `-peer` vmalert; the replica release must have it off. `metrics` is always held. Before using it, take the signal out of the emitters' `remote.signals` and name its one destination by hand, or the writers queue data for a replica store that does not exist. New key, refused by an older chart's schema: gate its use on the pin. docs/high-availability.md, "A store that runs once".
+
 ## v0.119.3
 
 - **Behaviour change** (fix) `observability-proxy`: an empty `vmauth.extraArgs` (the default since v0.119.2) no longer renders `extraArgs: {}`. A server-side apply of that over a VMAuth that had a flag stored `null`, and the API server refused the whole object (`spec.extraArgs in body must be of type object: "null"`), so an upgrade from an earlier version kept the old proxy, with `logInvalidAuthTokens` still on. New installations were not affected. The key is now left out when it is empty. Every `observability-proxy` golden without flags loses the two lines. No new keys.

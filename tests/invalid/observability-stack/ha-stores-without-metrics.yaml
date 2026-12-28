@@ -1,0 +1,11 @@
+# expect: `ha.stores` does not name `metrics`
+# The replica is built on its metrics store and the second vmalert evaluates
+# against it.
+ha:
+  enabled: true
+  stores: [logs]
+  peer:
+    logs: http://replica-victoria-logs-single-server.observability.svc:9428
+zones:
+  - example-1a
+  - example-1b

@@ -1,0 +1,9 @@
+# expect: `ha.stores` names `traces` but the traces store is off here
+ha:
+  enabled: true
+  stores: [metrics, traces]
+zones:
+  - example-1a
+  - example-1b
+victoria-traces-single:
+  enabled: false
