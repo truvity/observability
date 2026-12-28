@@ -4,6 +4,10 @@ Prose bullets, written for the consumer: what changes in the render, what
 must be done first, and whether a default moved. Newest first, one
 `## vX.Y.Z` heading per tag.
 
+## v0.120.1
+
+- **Behaviour change** (fix) `observability-stack` with `backup.traces.enabled`: the trace backup job attaches the partitions again on every exit after a failed copy, a failed detach or a TERM, not only when every step succeeds, and it begins by attaching whatever an earlier run left detached. It still tries the other partitions when one does not attach, and then ends with an error. The copies now run in the background of the script, so TERM is acted on without waiting for them. The `-backup-traces` CronJob's script changes; the logs and metrics jobs do not. Spans that arrive while the second copy runs are still dropped, on every run: docs/safety.md, "The trace store's backup drops spans while it runs". No new keys, and `backup.traces.enabled` stays `false`.
+
 ## v0.120.0
 
 - `observability-stack`, `observability-proxy` and `observability-alerting`: new `ha.stores` (unset by default, no render change): which stores a high-availability pair holds, so that for instance metrics and logs are kept twice and traces once. A store left out runs once, in the primary, with no `ha.peer` address, zone spread, replica label, pair PodDisruptionBudget or divergence rule, and for logs no `-peer` vmalert; the replica release must have it off. `metrics` is always held. Before using it, take the signal out of the emitters' `remote.signals` and name its one destination by hand, or the writers queue data for a replica store that does not exist. New key, refused by an older chart's schema: gate its use on the pin. docs/high-availability.md, "A store that runs once".

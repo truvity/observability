@@ -71,9 +71,10 @@ s3_secret=proofs3secretkey12345
 
 vol_logs=backup-lt-proof-logs-data
 vol_traces=backup-lt-proof-traces-data
+job=backup-lt-proof-job
 
 cleanup() {
-  docker rm -f "$s3" "$logs_store" "$traces_store" >/dev/null 2>&1 || true
+  docker rm -f "$job" "$s3" "$logs_store" "$traces_store" >/dev/null 2>&1 || true
   docker volume rm -f "$vol_logs" "$vol_traces" >/dev/null 2>&1 || true
   docker network rm "$net" >/dev/null 2>&1 || true
   rm -rf "$work"
@@ -298,4 +299,95 @@ echo "$traces_listing"
 echo "hack/backup-logs-traces-proof.sh: PASS — traces synced/detached/synced/attached (busybox wget + Authorization: Basic header, auth ON) and uploaded (rclone, translated destination)"
 
 echo
-echo "hack/backup-logs-traces-proof.sh: ALL PASS — both defects fixed against the pinned, unmodified rclone/rclone:1.73.0 and real victoria-logs/victoria-traces, store auth ON throughout"
+echo "=================================================================="
+echo "hack/backup-logs-traces-proof.sh: the trace store's partitions come back — the same rendered command, its shell as PID 1, with a second copy that fails, is stopped (TERM) or is killed (KILL):"
+echo "=================================================================="
+# Stands before the image's rclone on PATH: copy number PROOF_COPY fails or
+# never ends (PROOF_MODE); every other one is the real rclone.
+mkdir "$work/bin"
+cat > "$work/bin/rclone" <<'SHEOF'
+#!/bin/sh
+n=$(($(cat /tmp/copies 2>/dev/null || echo 0) + 1))
+echo "$n" >/tmp/copies
+if [ "$n" = "${PROOF_COPY:-}" ]; then
+  [ "$PROOF_MODE" = fail ] && exit 7
+  echo proof-copy-hanging
+  exec sleep 600
+fi
+exec /usr/local/bin/rclone "$@"
+SHEOF
+chmod 0755 "$work/bin" "$work/bin/rclone"
+chmod 0755 "$work"
+
+store_api() { netcurl -sS -u "$vm_user:$vm_pass" -X POST "http://$traces_store:10428$1"; }
+
+traces_job() { # traces_job <docker run options...>
+  docker run "$@" --network "$net" \
+    -v "$vol_traces:/storage:ro" -v "$work/bin:/proof:ro" \
+    -e PATH=/proof:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+    -e STORE_URL="$traces_store_url" \
+    -e DESTINATION="$traces_destination" \
+    -e VM_USERNAME="$vm_user" -e VM_PASSWORD="$vm_pass" \
+    -e AWS_ACCESS_KEY_ID="$s3_key" -e AWS_SECRET_ACCESS_KEY="$s3_secret" \
+    -e RCLONE_S3_ENDPOINT="http://$s3:9090" -e RCLONE_S3_FORCE_PATH_STYLE=true \
+    --entrypoint "${traces_command[0]}" \
+    "$backup_image" "${traces_command[@]:1}"
+}
+
+fail() { echo "hack/backup-logs-traces-proof.sh: $*" >&2; exit 1; }
+
+all="$(store_api /internal/partition/list)"
+echo "attached before: $all"
+day="$(echo "$all" | python3 -c 'import json,sys; print(json.load(sys.stdin)[0])')"
+echo "attach of an attached partition: $(store_api "/internal/partition/attach?name=$day")"
+store_api "/internal/partition/detach?name=$day"
+echo "detach of a detached partition:  $(store_api "/internal/partition/detach?name=$day")"
+store_api "/internal/partition/attach?name=$day"
+
+assert_attached() {
+  now="$(store_api /internal/partition/list)"
+  echo "attached after $1: $now"
+  [ "$now" = "$all" ] || fail "partitions were left detached after $1"
+}
+
+wait_detached() {
+  for _ in $(seq 1 120); do
+    docker logs "$job" 2>&1 | grep -q proof-copy-hanging && break
+    sleep 1
+  done
+  docker logs "$job" 2>&1 | grep -q proof-copy-hanging || fail "the second copy never started"
+  [ "$(store_api /internal/partition/list)" = "[]" ] || fail "partitions were not detached during the second copy"
+}
+
+code=0
+traces_job --rm -e PROOF_MODE=fail -e PROOF_COPY=2 || code=$?
+[ "$code" = 7 ] || fail "a failed second copy ended with $code, not the copy's own 7"
+assert_attached "a failed second copy"
+
+traces_job -d --name "$job" -e PROOF_MODE=hang -e PROOF_COPY=2 >/dev/null
+wait_detached
+netcurl -fsS -u "$vm_user:$vm_pass" -X POST "http://$traces_store:10428/insert/opentelemetry/v1/traces" \
+  -H 'Content-Type: application/json' --data-binary "$otlp_span" >/dev/null
+sleep 3
+docker logs "$traces_store" 2>&1 | grep -m1 -o 'skipping log entry because it cannot be saved into inactive per-day partition' \
+  || fail "a span sent while detached was not logged as skipped"
+started=$(date +%s)
+docker stop -t 30 "$job" >/dev/null
+took=$(($(date +%s) - started))
+code="$(docker inspect -f '{{.State.ExitCode}}' "$job")"
+echo "TERM: exit $code after ${took}s of a 30s grace period"
+[ "$code" = 143 ] || fail "TERM ended with $code, not 143"
+assert_attached "TERM"
+docker rm "$job" >/dev/null
+
+traces_job -d --name "$job" -e PROOF_MODE=hang -e PROOF_COPY=2 >/dev/null
+wait_detached
+docker kill "$job" >/dev/null
+docker rm "$job" >/dev/null
+[ "$(store_api /internal/partition/list)" = "[]" ] || fail "expected the killed run to leave the partitions detached"
+echo "attached after KILL: [] (nothing can run)"
+traces_job --rm
+assert_attached "the next run"
+
+echo
+echo "hack/backup-logs-traces-proof.sh: ALL PASS — both defects fixed against the pinned, unmodified rclone/rclone:1.73.0 and real victoria-logs/victoria-traces, store auth ON throughout, and the trace partitions came back after a failed copy, a TERM and a killed run"
