@@ -7,6 +7,7 @@ must be done first, and whether a default moved. Newest first, one
 ## v0.120.1
 
 - **Behaviour change** (fix) `observability-stack` with `backup.traces.enabled`: the trace backup job attaches the partitions again on every exit after a failed copy, a failed detach or a TERM, not only when every step succeeds, and it begins by attaching whatever an earlier run left detached. It still tries the other partitions when one does not attach, and then ends with an error. The copies now run in the background of the script, so TERM is acted on without waiting for them. The `-backup-traces` CronJob's script changes; the logs and metrics jobs do not. Spans that arrive while the second copy runs are still dropped, on every run: docs/safety.md, "The trace store's backup drops spans while it runs". No new keys, and `backup.traces.enabled` stays `false`.
+- **Behaviour change** (default) `observability-emitters` with `kubeStateMetrics.enabled`: `kube-state-metrics.resources` memory goes from `256Mi` to `384Mi`, request and limit. On a cluster with many pods and Jobs the peak came within 6% of the old limit, and a kube-state-metrics that is killed for memory takes every workload alert with it. The pod restarts once at the upgrade; an installation that sets `kube-state-metrics.resources` itself keeps its values. No new keys.
 
 ## v0.120.0
 
