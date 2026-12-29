@@ -1770,13 +1770,17 @@ kube-state-metrics:
   #       - nodes=[karpenter.sh/nodepool]
   metricLabelsAllowlist: []
   metricAnnotationsAllowList: []
+  # -- Memory follows the number of objects in the cluster, above all pods and
+  # finished Jobs, and it peaks right after a start, when every list is read at
+  # once. A cluster whose peak came within 6% of the former 256Mi is why this
+  # is 384Mi.
   resources:
     requests:
       cpu: 100m
-      memory: 256Mi
+      memory: 384Mi
     limits:
       cpu: 100m
-      memory: 256Mi
+      memory: 384Mi
   prometheus:
     monitor:
       # -- A ServiceMonitor, the Prometheus Operator kind every other
